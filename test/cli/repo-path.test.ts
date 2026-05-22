@@ -1,5 +1,5 @@
-import { describe, it, expect, beforeAll, afterAll } from 'vitest';
-import { mkdtempSync, mkdirSync, rmSync, realpathSync } from 'fs';
+import { describe, it, expect, beforeAll, afterAll } from 'bun:test';
+import { mkdtempSync, mkdirSync, rmSync } from 'fs';
 import { join } from 'path';
 import { tmpdir } from 'os';
 import { TrellisVcsEngine } from '../../src/engine.js';
@@ -10,8 +10,7 @@ describe('resolveRepoRoot', () => {
   let nested: string;
 
   beforeAll(async () => {
-    root = mkdtempSync(join(tmpdir(), `trellis-cli-root--${process.pid}-${Date.now().toString(36)}`));
-    root = realpathSync(root); // Canonicalize to match resolveRepoRoot behavior
+    root = mkdtempSync(join(tmpdir(), 'trellis-cli-root-'));
     nested = join(root, 'packages', 'app');
     mkdirSync(nested, { recursive: true });
     const eng = new TrellisVcsEngine({ rootPath: root });

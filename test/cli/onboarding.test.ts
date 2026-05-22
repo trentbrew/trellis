@@ -62,9 +62,9 @@ test('onboarding: init with custom frameworks and IDEs', () => {
     expect(existsSync(join(testDir, '.cursor'))).toBe(false);
     expect(existsSync(join(testDir, '.devin'))).toBe(true);
     expect(existsSync(join(testDir, '.claude'))).toBe(true);
-
-    const devin = readFileSync(join(testDir, '.devin', 'rules.md'), 'utf-8');
-    expect(devin.toLowerCase()).toContain('next');
+    
+    const windsurf = readFileSync(join(testDir, '.windsurf', 'rules.md'), 'utf-8');
+    expect(windsurf.toLowerCase()).toContain('next');
     const claude = readFileSync(join(testDir, '.claude', 'settings.md'), 'utf-8');
     expect(claude.toLowerCase()).toContain('next');
 });

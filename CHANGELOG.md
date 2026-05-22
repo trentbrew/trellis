@@ -1,8 +1,14 @@
 # Changelog
 
-Notable changes by release date and version. See
-[trellis.computer/changelog](https://trellis.computer/changelog) for the public
-site copy.
+## 3.1.14
+
+- CLI `trellis --version` now reports the real package version from `package.json` (was hardcoded `0.1.0`).
+- CLI `-p` / cwd resolution walks up to the nearest `.trellis` repo root (monorepo subfolders work without passing the root path).
+- Clearer "not a repository" errors: show looked-from path, cwd, and `-p` hint.
+- `issue create` accepts `--description` as an alias for `--desc`.
+- `bin/trellis.mjs` launcher finds Homebrew Bun when Node's `PATH` is minimal (`npx trellis` / agent shells).
+
+## 3.1.2
 
 ## trellis [4.0.10] — 2026-09-29
 

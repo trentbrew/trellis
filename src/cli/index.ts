@@ -87,50 +87,7 @@ import {
   writeIdeScaffold,
   seedContext,
 } from '../scaffold/index.js';
-import { onboardFirstRun } from './onboarding.js';
 import { cliVersion, findRepoRoot, resolveRepoRoot } from './repo-path.js';
-import { createOntologyRegistry } from './load-repo-ontologies.js';
-import { handleCliError } from './errors.js';
-import { applyInitIndexGate } from '../vcs/init-storage-guard.js';
-import {
-  clearHeartbeat,
-  readPresence,
-  resolveSessionId,
-  writeHeartbeat,
-  type PresenceInfo,
-} from '../presence/ledger.js';
-import { readCensus, censusWorkLabel, type CensusAgent } from '../presence/census.js';
-import { buildWip, noteEntityAttrs, cycleAttrs } from '../operator/wip.js';
-import { buildCadence, type CadenceSignal } from '../operator/cadence.js';
-import { requireDestructiveConfirm } from '../vcs/destructive-guard.js';
-import { registerLaneCommands } from './lane.js';
-import { registerGuardCommand } from './guard.js';
-import { registerAdminCommands } from './admin.js';
-import { registerTestCommands } from './test-cli.js';
-import { registerBrowserCommands } from './browser-cli.js';
-import { registerProtocolCommands } from './protocol.js';
-import { registerContextCommands } from './context.js';
-import { registerDoctorCommand } from './doctor.js';
-import { registerQueryStressCommand } from './query-stress.js';
-import { registerStorageCommand } from './storage.js';
-import { registerRemoteCommands } from './remote-cli.js';
-import { registerCloneCommands } from './clone-cli.js';
-import { registerLedgerSpriteCommands } from './ledger-sprite-cli.js';
-import { registerSyncCommands } from './sync-cli.js';
-import { registerRegistryCommands } from './registry-cli.js';
-import { registerPublishCommands } from './publish-cli.js';
-import { registerOpsCommands } from './ops-cli.js';
-import { parseRule } from '../core/query/parser.js';
-import { loadStoreRules, RULE_TYPE, validateRules } from '../core/query/rules.js';
-import type { DatalogRule } from '../core/query/types.js';
-import type { Atom, EAVStore } from '../core/store/eav-store.js';
-import { registerWorkflowCommands } from './workflow-cli.js';
-import { registerPipelineCommands } from './pipeline-cli.js';
-import { registerAgentCommands } from './agent-cli.js';
-import { registerProfileCommands } from './profile-cli.js';
-import { registerEvalCommands } from './eval-cli.js';
-import { registerPlanCommands } from './plan-cli.js';
-import { registerSandboxCommands } from './sandbox-cli.js';
 
 export type IdeType =
   | 'cursor'
@@ -162,7 +119,7 @@ const program = new Command();
 program
   .name('trellis')
   .description('TrellisVCS — graph-native, code-first version control')
-  .version(cliVersion(), '-v, --version');
+  .version(cliVersion());
 
 async function runInit(
   rootPath: string,
@@ -557,42 +514,18 @@ program
                       ? 'Scaffolding…'
                       : 'Scanning…';
 
-              process.stdout.write(
-                `\r\x1b[2K  ${chalk.dim(label)} ${progress.message}`,
-              );
-            },
-          });
-
-          if (renderedProgress) {
-            process.stdout.write('\n');
-          }
-
-          console.log(chalk.green('✓ Indexed Trellis workspace'));
-          console.log(`  ${chalk.dim('Path:')}           ${rootPath}`);
-          console.log(
-            `  ${chalk.dim('Files indexed:')}  ${result.filesIndexed}`,
-          );
-          console.log(`  ${chalk.dim('Ops created:')}    ${result.opsCreated}`);
-          return;
-        }
-
-        console.log(chalk.yellow('Already a Trellis workspace.'));
-        return;
-      }
-
-      const configResult = await runInit(rootPath, {
-        interactive:
-          process.stdout.isTTY && !process.argv.includes('--no-interactive'),
-        ides: opts.ides,
-        framework: opts.framework,
-        footprint,
-        indexWorkspace: indexWorkspace ?? false,
-        explicitIndexWorkspace: opts.indexWorkspace === true,
-        identity: opts.identity,
-      });
-
-      console.log(chalk.green('✓ Initialized Trellis repository'));
-      console.log(`  ${chalk.dim('Path:')}           ${rootPath}`);
+    console.log(chalk.green('✓ Initialized Trellis repository'));
+    const engine = new TrellisVcsEngine({ rootPath });
+    const opsCount = (await engine.log()).length;
+    console.log(`  ${chalk.dim('Path:')}           ${rootPath}`);
+    console.log(
+      `  ${chalk.dim('Ops:')}            ${opsCount} initial operations scanned`,
+    );
+    console.log(`  ${chalk.dim('Config:')}         .trellis/config.json`);
+    console.log(`  ${chalk.dim('Op log:')}         .trellis/ops.json`);
+    console.log(`  ${chalk.dim('Agent context:')}  .trellis/agents/AGENTS.md`);
+    const preInfer = await inferProjectContext(rootPath);
+    if (preInfer.domain) {
       console.log(
         `  ${chalk.dim('Files indexed:')}  ${configResult.filesIndexed}`,
       );
@@ -786,10 +719,7 @@ program
   .action(async (opts) => {
     const rootPath = resolveRepoRoot(opts.path);
 
-    const engine = new TrellisVcsEngine({
-      rootPath,
-      provenance: PROVENANCE.cli,
-    });
+    const engine = new TrellisVcsEngine({ rootPath });
     engine.open();
     const st = engine.status();
 
@@ -843,10 +773,7 @@ program
   .action(async (opts) => {
     const rootPath = resolveRepoRoot(opts.path);
 
-    const engine = new TrellisVcsEngine({
-      rootPath,
-      provenance: PROVENANCE.cli,
-    });
+    const engine = new TrellisVcsEngine({ rootPath });
     engine.open();
     let ops = engine.log({
       limit: parseInt(opts.limit, 10),
@@ -953,10 +880,7 @@ program
   .action(async (opts) => {
     const rootPath = resolveRepoRoot(opts.path);
 
-    const engine = new TrellisVcsEngine({
-      rootPath,
-      provenance: PROVENANCE.cli,
-    });
+    const engine = new TrellisVcsEngine({ rootPath });
     engine.open();
     const files = engine.trackedFiles();
 
@@ -987,10 +911,7 @@ program
   .action(async (opts) => {
     const rootPath = resolveRepoRoot(opts.path);
 
-    const engine = new TrellisVcsEngine({
-      rootPath,
-      provenance: PROVENANCE.cli,
-    });
+    const engine = new TrellisVcsEngine({ rootPath });
     engine.open();
     await engine.syncEnvLaneFromEnv();
 
@@ -1735,10 +1656,7 @@ program
   .option('-p, --path <path>', 'Repository path', '.')
   .action((file, opts) => {
     const rootPath = resolveRepoRoot(opts.path);
-    const engine = new TrellisVcsEngine({
-      rootPath,
-      provenance: PROVENANCE.cli,
-    });
+    const engine = new TrellisVcsEngine({ rootPath });
     engine.open();
 
     const { readFileSync } = require('fs');
@@ -1797,10 +1715,7 @@ program
   .option('-p, --path <path>', 'Repository path', '.')
   .action((fileA, fileB, opts) => {
     const rootPath = resolveRepoRoot(opts.path);
-    const engine = new TrellisVcsEngine({
-      rootPath,
-      provenance: PROVENANCE.cli,
-    });
+    const engine = new TrellisVcsEngine({ rootPath });
     engine.open();
 
     const { readFileSync } = require('fs');
@@ -2186,11 +2101,7 @@ issueCmd
   )
   .option('-p, --path <path>', 'Repository path', '.')
   .action(async (opts) => {
-    const titleCheck = validateIssueCreateTitle(opts.title);
-    if (!titleCheck.ok) {
-      console.error(chalk.red(titleCheck.message));
-      process.exit(1);
-    }
+    const rootPath = resolveRepoRoot(opts.path);
 
     const rootPath = resolveRepoRoot(opts.path);
 
@@ -2262,8 +2173,43 @@ issueCmd
   .option('--group-by <group>', 'Group by: status, priority, label, assignee')
   .option('--json', 'Emit machine-readable JSON (no color)')
   .option('-p, --path <path>', 'Repository path', '.')
-  .action(async (opts) => {
-    await listIssuesAction(opts);
+  .action((opts) => {
+    const rootPath = resolveRepoRoot(opts.path);
+
+    const engine = new TrellisVcsEngine({ rootPath });
+    engine.open();
+
+    const issues = engine.listIssues({
+      status: opts.status,
+      label: opts.label,
+      assignee: opts.assignee,
+      parentId: opts.parent,
+    });
+
+    if (issues.length === 0) {
+      console.log(chalk.dim('No issues found.'));
+      return;
+    }
+
+    console.log(chalk.bold(`Issues (${issues.length})\n`));
+    for (const issue of issues) {
+      const labels =
+        issue.labels.length > 0
+          ? chalk.dim(` [${issue.labels.join(',')}]`)
+          : '';
+      const assignee = issue.assignee ? chalk.dim(` → ${issue.assignee}`) : '';
+      const parent = issue.parentId ? chalk.dim(` ← ${issue.parentId}`) : '';
+      const blocked = issue.isBlocked ? chalk.yellow(' 🔒 blocked') : '';
+      const criteria =
+        issue.criteria.length > 0
+          ? chalk.dim(
+              ` (${issue.criteria.filter((c) => c.status === 'passed').length}/${issue.criteria.length} AC)`,
+            )
+          : '';
+      console.log(
+        `  ${formatPriority(issue.priority)} ${chalk.bold(issue.id)} ${formatIssueStatus(issue.status)} ${issue.title ?? ''}${labels}${assignee}${parent}${blocked}${criteria}`,
+      );
+    }
   });
 
 async function listIssuesAction(opts: any): Promise<void> {
@@ -2327,7 +2273,7 @@ issueCmd
   .description('Show issue details')
   .argument('<id>', 'Issue ID (e.g. TRL-1)')
   .option('-p, --path <path>', 'Repository path', '.')
-  .action(async (id, opts) => {
+  .action((id, opts) => {
     const rootPath = resolveRepoRoot(opts.path);
 
     const engine = new TrellisVcsEngine({
@@ -2532,7 +2478,6 @@ issueCmd
 
     const updates: Record<string, any> = {};
     if (opts.title !== undefined) updates.title = opts.title;
-    if (opts.type !== undefined) updates.issueType = opts.type;
     const desc = opts.desc ?? opts.description;
     if (desc !== undefined) updates.description = desc;
     if (opts.status !== undefined) updates.status = opts.status;
@@ -2997,7 +2942,29 @@ decisionCmd
   .option('-n, --limit <n>', 'Max results', '20')
   .option('--json', 'Emit machine-readable JSON (no color)')
   .action((opts) => {
-    listDecisionsAction(opts);
+    const rootPath = resolveRepoRoot(opts.path);
+
+    const engine = new TrellisVcsEngine({ rootPath });
+    engine.open();
+
+    const decisions = engine.queryDecisions({
+      toolPattern: opts.tool,
+      entityId: opts.entity,
+      limit: parseInt(opts.limit, 10),
+    });
+
+    if (decisions.length === 0) {
+      console.log(chalk.dim('No decision traces found.'));
+      return;
+    }
+
+    for (const d of decisions) {
+      const ts = d.createdAt ? chalk.dim(d.createdAt) : '';
+      console.log(`${chalk.cyan(d.id)}  ${chalk.white(d.toolName)}  ${ts}`);
+      if (d.rationale) {
+        console.log(`  ${chalk.dim('→')} ${d.rationale}`);
+      }
+    }
   });
 
 function listDecisionsAction(opts: any): void {
@@ -3952,33 +3919,6 @@ program
   .option('--no-open', 'Do not auto-open browser')
   .action(async (opts) => {
     const rootPath = resolveRepoRoot(opts.path);
-    const appPort = parseInt(opts.port, 10) || 4000;
-    const trellisPort = parseInt(opts.trellisPort, 10) || 3920;
-
-    const openBrowser = (url: string) => {
-      if (opts.open === false) return;
-      const { openBrowser: open } = require('./open-browser.js');
-      open(url);
-    };
-
-    if (opts.legacy) {
-      const { startUIServer } = require('../ui/server.js');
-      try {
-        const server = await startUIServer({ rootPath, port: appPort });
-        const url = `http://localhost:${server.port}`;
-        console.log(chalk.yellow('Legacy System Visualizer (client.html)'));
-        console.log(chalk.green(`✓ Running at ${chalk.bold(url)}`));
-        openBrowser(url);
-        process.on('SIGINT', () => {
-          server.stop();
-          process.exit(0);
-        });
-      } catch (err: any) {
-        console.error(chalk.red(`Failed to start server: ${err.message}`));
-        process.exit(1);
-      }
-      return;
-    }
 
     try {
       const { launchRealtimeExplorer } =
@@ -4094,7 +4034,6 @@ entityCmd
   .option('-p, --path <path>', 'Repository path', '.')
   .action(async (opts: any) => {
     const rootPath = resolveRepoRoot(opts.path);
-    const attrs = parseAttrPairs(opts.attr);
 
     await withGraphStore(rootPath, async ({ mode, engine, kernel }) => {
       if (mode === 'vcs' && engine) {
@@ -4147,7 +4086,6 @@ entityCmd
   .option('-p, --path <path>', 'Repository path', '.')
   .action(async (id: any, opts: any) => {
     const rootPath = resolveRepoRoot(opts.path);
-    const updates = parseAttrPairs(opts.attr);
 
     await withGraphStore(rootPath, async ({ mode, engine, kernel }) => {
       if (mode === 'vcs' && engine) {
@@ -4197,7 +4135,6 @@ entityCmd
   .option('-p, --path <path>', 'Repository path', '.')
   .action(async (opts: any) => {
     const rootPath = resolveRepoRoot(opts.path);
-    const filters = parseAttrPairs(opts.filter);
 
     await withGraphStore(rootPath, async ({ mode, engine, kernel }) => {
       const entities =
@@ -5252,10 +5189,6 @@ factCmd
   .option('-p, --path <path>', 'Repository path', '.')
   .action(async (entity: any, attribute: any, value: any, opts: any) => {
     const rootPath = resolveRepoRoot(opts.path);
-    let val: any = value;
-    if (val === 'true') val = true;
-    else if (val === 'false') val = false;
-    else if (!isNaN(Number(val)) && val !== '') val = Number(val);
 
     await withGraphStore(rootPath, async ({ mode, engine, kernel }) => {
       if (mode === 'vcs' && engine) {
@@ -5280,10 +5213,6 @@ factCmd
   .option('-p, --path <path>', 'Repository path', '.')
   .action(async (entity: any, attribute: any, value: any, opts: any) => {
     const rootPath = resolveRepoRoot(opts.path);
-    let val: any = value;
-    if (val === 'true') val = true;
-    else if (val === 'false') val = false;
-    else if (!isNaN(Number(val)) && val !== '') val = Number(val);
 
     await withGraphStore(rootPath, async ({ mode, engine, kernel }) => {
       if (mode === 'vcs' && engine) {
@@ -5606,8 +5535,7 @@ program
   )
   .option('-p, --path <path>', 'Repository path', '.')
   .option('--json', 'Output as JSON')
-  .action(async (queryArgs: string[], opts: any) => {
-    const queryStr = queryArgs.join(' ');
+  .action(async (queryStr: string, opts: any) => {
     const rootPath = resolveRepoRoot(opts.path);
 
     await withGraphStore(rootPath, async ({ mode, engine, kernel }) => {
@@ -7382,7 +7310,7 @@ cmsCmd
   .command('register-library <pkg>')
   .description(
     'Register a Svelte 5 component library as DesignComponent entities. ' +
-    'The package must ship dist/components.json (see @turtle.tech/ui for the format).',
+      'The package must ship dist/components.json (see @turtle.tech/ui for the format).',
   )
   .option('-p, --path <path>', 'Repository path', '.')
   .option('--url <url>', 'Trellis server URL', 'http://localhost:4096')
@@ -7506,9 +7434,7 @@ cmsCmd
       }
     } catch (err: any) {
       const msg = err?.message ?? String(err);
-      console.error(
-        chalk.red(`✗ Could not reach Trellis server at ${opts.url}`),
-      );
+      console.error(chalk.red(`✗ Could not reach Trellis server at ${opts.url}`));
       console.error(chalk.dim(`  ${msg}`));
       console.error(
         chalk.dim(
@@ -7517,515 +7443,6 @@ cmsCmd
       );
       process.exit(1);
     }
-  });
-
-// ---------------------------------------------------------------------------
-// Federation Commands
-// ---------------------------------------------------------------------------
-
-program
-  .command('federation')
-  .description('Manage federation workspace subscriptions (legacy)')
-  .argument('[action]', '"add", "remove", or "list" (default: list)')
-  .argument('[name]', 'Remote name (for add/remove)')
-  .argument('[path]', 'Remote path (for add)')
-  .option('-p, --path <path>', 'Repository path', '.')
-  .action(async (action, name, path, opts) => {
-    const rootPath = resolveRepoRoot(opts.path);
-    const { RemoteManager } = await import('../federation/remote-manager.js');
-    const remoteManager = new RemoteManager(join(rootPath, '.trellis'));
-
-    try {
-      if (!action || action === 'list') {
-        const remotes = remoteManager.listRemotes();
-        if (remotes.length === 0) {
-          console.log(chalk.dim('No remotes configured.'));
-          return;
-        }
-        console.log(chalk.bold(`Remotes (${remotes.length})\n`));
-        for (const remote of remotes) {
-          const lastPulled = remote.pulledAt
-            ? chalk.dim(
-              ` (pulled ${new Date(remote.pulledAt).toLocaleDateString()})`,
-            )
-            : chalk.dim(' (never pulled)');
-          console.log(
-            `  ${chalk.cyan(remote.name)}: ${remote.path}${lastPulled}`,
-          );
-        }
-        return;
-      }
-
-      if (action === 'add') {
-        if (!name) {
-          console.error(chalk.red('Error: Remote name required for add'));
-          process.exit(1);
-        }
-        if (!path) {
-          console.error(chalk.red('Error: Remote path required for add'));
-          process.exit(1);
-        }
-
-        remoteManager.addRemote(name, path);
-        console.log(chalk.green(`✓ Added remote '${name}' -> ${path}`));
-        return;
-      }
-
-      if (action === 'remove') {
-        if (!name) {
-          console.error(chalk.red('Error: Remote name required for remove'));
-          process.exit(1);
-        }
-
-        remoteManager.removeRemote(name);
-        console.log(chalk.green(`✓ Removed remote '${name}'`));
-        return;
-      }
-
-      console.error(chalk.red(`Unknown action: ${action}`));
-      process.exit(1);
-    } catch (error) {
-      console.error(chalk.red(`Error: ${error}`));
-      process.exit(1);
-    }
-  });
-
-program
-  .command('pull')
-  .description('Pull operations from remote workspaces')
-  .option('-p, --path <path>', 'Repository path', '.')
-  .option('--remote <remote>', 'Pull from specific remote only')
-  .action(async (opts) => {
-    const rootPath = resolveRepoRoot(opts.path);
-    const { RemoteManager } = await import('../federation/remote-manager.js');
-    const remoteManager = new RemoteManager(join(rootPath, '.trellis'));
-
-    const engine = new TrellisVcsEngine({
-      rootPath,
-      provenance: PROVENANCE.cli,
-    });
-    engine.open();
-
-    try {
-      if (opts.remote) {
-        // Pull from specific remote
-        const result = await remoteManager.pullRemote(opts.remote, engine);
-        console.log(chalk.bold(`Pull from ${opts.remote}\n`));
-        console.log(`  ${chalk.dim('New ops:')} ${result.newOps}`);
-        if (result.errors.length > 0) {
-          console.log(`  ${chalk.dim('Errors:')} ${result.errors.join(', ')}`);
-        }
-        console.log(`  ${chalk.dim('Duration:')} ${result.durationMs}ms`);
-      } else {
-        // Pull from all remotes
-        const result = await remoteManager.pullAll(engine);
-        console.log(chalk.bold('Pull from all remotes\n'));
-        console.log(`  ${chalk.dim('Total new ops:')} ${result.totalNewOps}`);
-        console.log(`  ${chalk.dim('Duration:')} ${result.totalDurationMs}ms`);
-
-        for (const remoteResult of result.results) {
-          const status =
-            remoteResult.errors.length > 0 ? chalk.red('✗') : chalk.green('✓');
-          console.log(
-            `  ${status} ${remoteResult.remote}: ${remoteResult.newOps} new ops`,
-          );
-          if (remoteResult.errors.length > 0) {
-            for (const error of remoteResult.errors) {
-              console.log(`    ${chalk.dim(error)}`);
-            }
-          }
-        }
-      }
-    } catch (error) {
-      console.error(chalk.red(`Pull failed: ${error}`));
-      process.exit(1);
-    }
-  });
-
-// ---------------------------------------------------------------------------
-
-program
-  .command('skills')
-  .description('Install Trellis agent skills using the skills CLI (npx skills)')
-  .argument('[args...]', 'Additional arguments to pass to the skills CLI')
-  .allowUnknownOption()
-  .action(async () => {
-    const skillsIndex = process.argv.indexOf('skills');
-    const extraArgs =
-      skillsIndex !== -1 ? process.argv.slice(skillsIndex + 1) : [];
-
-    const { spawnSync } = await import('child_process');
-
-    const skillsArgs = ['skills', 'add', 'trentbrew/trellis', ...extraArgs];
-    console.log(chalk.cyan('  Installing Trellis agent skills...'));
-    console.log(chalk.dim(`  Running: npx ${skillsArgs.join(' ')}\n`));
-
-    if (process.env.TRELLIS_CLI_DRY_RUN === '1') {
-      return;
-    }
-
-    const result = spawnSync('npx', skillsArgs, {
-      stdio: 'inherit',
-      shell: true,
-    });
-
-    if (result.error) {
-      console.error(
-        chalk.red(`\n✗ Failed to run skills CLI: ${result.error.message}`),
-      );
-      process.exit(1);
-    }
-
-    if (result.status !== 0) {
-      process.exit(result.status ?? 1);
-    }
-  });
-
-// ---------------------------------------------------------------------------
-// trellis mcp — Room MCP bridge for stdio-only clients
-// ---------------------------------------------------------------------------
-
-const mcpProgram = program
-  .command('mcp')
-  .description('MCP servers and remote room bridges');
-
-mcpProgram
-  .command('bridge')
-  .description(
-    'stdio proxy to a remote Trellis room MCP endpoint (Streamable HTTP)',
-  )
-  .option('-r, --room <url>', 'Room base URL or full /mcp URL')
-  .option('-k, --api-key <key>', 'API key (defaults to .trellis-db.json)')
-  .option('--tenant <id>', 'Default tenant (e.g. embed-design-review)')
-  .option(
-    '--playground-room <slug>',
-    'Playground ?room= slug → tenant embed-{slug}',
-  )
-  .option('--config-dir <dir>', 'Directory containing .trellis-db.json', '.')
-  .option('--quiet', 'Suppress stderr startup message')
-  .action(async (opts) => {
-    const { runRoomMcpBridge } = await import('../mcp/bridge.js');
-    try {
-      await runRoomMcpBridge({
-        room: opts.room,
-        apiKey: opts.apiKey,
-        tenant: opts.tenant,
-        playgroundRoom: opts.playgroundRoom,
-        configDir: opts.configDir,
-        quiet: !!opts.quiet,
-      });
-    } catch (err) {
-      console.error(
-        chalk.red(err instanceof Error ? err.message : String(err)),
-      );
-      process.exit(1);
-    }
-  });
-
-const gatewayProgram = mcpProgram
-  .command('gateway')
-  .description('Hosted MCP discovery gateway (mcp.trellis.computer pattern)');
-
-gatewayProgram
-  .command('serve')
-  .description('Start discovery-only MCP gateway (list_rooms, connect_room)')
-  .option('-p, --port <port>', 'HTTP port', '3940')
-  .option('--config-dir <dir>', 'Directory for .trellis-db.json lookup', '.')
-  .option(
-    '--public-url <url>',
-    'Public URL for OAuth metadata (default: http://localhost:<port>)',
-  )
-  .action(async (opts) => {
-    const { startGatewayServer } = await import('../mcp/gateway-serve.js');
-    const port = parseInt(opts.port, 10) || 3940;
-    const publicUrl = opts.publicUrl?.trim() || `http://localhost:${port}`;
-    const server = await startGatewayServer({
-      port,
-      configDir: opts.configDir,
-      publicUrl,
-    });
-
-    console.log(chalk.green('✓ Trellis MCP discovery gateway running'));
-    console.log(chalk.dim(`  Public:   ${publicUrl}`));
-    console.log(chalk.dim(`  MCP:      ${publicUrl}/mcp`));
-    console.log(chalk.dim(`  Gateway:  ${publicUrl}/gateway/mcp`));
-    console.log(chalk.dim(`  Health:   ${publicUrl}/health`));
-    console.log(
-      chalk.dim(
-        `  OAuth:    ${publicUrl}/.well-known/oauth-protected-resource`,
-      ),
-    );
-    console.log('');
-    console.log(chalk.bold('Tools: list_rooms, get_room, connect_room'));
-
-    await new Promise<void>((resolve) => {
-      const shutdown = () => {
-        server.stop();
-        resolve();
-      };
-      process.on('SIGINT', shutdown);
-      process.on('SIGTERM', shutdown);
-    });
-  });
-
-gatewayProgram
-  .command('deploy')
-  .description('Deploy discovery gateway to Sprites (mcp.trellis.computer)')
-  .requiredOption('--name <name>', 'Sprite name (e.g. mcp-gateway)')
-  .option(
-    '--public-url <url>',
-    'Vanity URL for agents',
-    'https://mcp.trellis.computer',
-  )
-  .option('--port <port>', 'Port inside Sprite (default: 8080)')
-  .option(
-    '--config-dir <dir>',
-    'Directory for gateway config + room registry',
-    '.',
-  )
-  .option(
-    '--rooms-file <path>',
-    'Extra rooms JSON merged into .trellis-rooms.json at deploy',
-  )
-  .option('--stub', 'Write config only — skip Sprites provisioning', false)
-  .action(async (opts) => {
-    const { runGatewayDeployCli } = await import('./gateway-deploy-cli.js');
-    await runGatewayDeployCli({
-      name: opts.name,
-      publicUrl: opts.publicUrl,
-      port: opts.port,
-      configDir: opts.configDir,
-      roomsFile: opts.roomsFile,
-      stub: !!opts.stub,
-    });
-  });
-
-// ---------------------------------------------------------------------------
-// trellis lane (Agent Lanes W2)
-// ---------------------------------------------------------------------------
-
-registerLaneCommands(program);
-registerGuardCommand(program);
-registerAdminCommands(program);
-registerTestCommands(program);
-registerBrowserCommands(program);
-registerProtocolCommands(program);
-registerContextCommands(program);
-registerDoctorCommand(program);
-registerQueryStressCommand(program);
-registerStorageCommand(program);
-registerRemoteCommands(program);
-registerCloneCommands(program);
-registerLedgerSpriteCommands(program);
-registerSyncCommands(program);
-registerRegistryCommands(program);
-registerPublishCommands(program);
-registerOpsCommands(program);
-registerWorkflowCommands(program);
-registerPipelineCommands(program);
-registerAgentCommands(program);
-registerProfileCommands(program);
-registerEvalCommands(program);
-registerPlanCommands(program);
-registerSandboxCommands(program);
-
-/** Read all of stdin as a string (used by `identity import`). */
-async function readStdin(): Promise<string> {
-  const chunks: Buffer[] = [];
-  for await (const chunk of process.stdin) {
-    chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
-  }
-  return Buffer.concat(chunks).toString('utf-8');
-}
-
-// ---------------------------------------------------------------------------
-// trellis who / trellis presence — ambient agent awareness (TRL stigmergy)
-// ---------------------------------------------------------------------------
-
-/** Build this session's presence record from identity, lane env, and claim. */
-function gatherPresence(rootPath: string): PresenceInfo {
-  const identity = loadIdentity(join(rootPath, '.trellis'));
-  const engine = new TrellisVcsEngine({ rootPath, provenance: PROVENANCE.cli });
-  engine.open();
-
-  const sessionId = resolveSessionId();
-  const laneId = process.env.TRELLIS_LANE_ID;
-  const now = new Date().toISOString();
-
-  let branch: string | undefined;
-  let claimedIssueId: string | undefined;
-  let claimedIssueTitle: string | undefined;
-
-  if (laneId) {
-    const current = engine.listBranches().find((b) => b.isCurrent);
-    branch = current?.name;
-    const claimed = engine
-      .listIssues({})
-      .find((i) => i.claimedLaneId === laneId);
-    if (claimed) {
-      claimedIssueId = claimed.id;
-      claimedIssueTitle = claimed.title ?? undefined;
-    }
-  }
-
-  return {
-    sessionId,
-    agentId: identity?.entityId ?? 'unknown',
-    displayName: identity?.displayName ?? 'Unknown',
-    client: process.env.TRELLIS_CLIENT ?? process.env.TRELLIS_TRANSPORT ?? 'unknown',
-    harness: process.env.TRELLIS_HARNESS ?? process.env.TRELLIS_TRANSPORT,
-    provider: process.env.TRELLIS_PROVIDER,
-    model: process.env.TRELLIS_MODEL,
-    task: claimedIssueTitle ?? branch,
-    dir: process.cwd(),
-    laneId,
-    branch,
-    claimedIssueId,
-    claimedIssueTitle,
-    status: 'active',
-    startedAt: now,
-    lastHeartbeat: now,
-  };
-}
-
-/** Render a census listing: harness · identity · model · work · age (ADR 0052). */
-function printCensus(entries: CensusAgent[]): void {
-  if (entries.length === 0) {
-    console.log(chalk.dim('No agents active in this scope.'));
-    return;
-  }
-  console.log(chalk.bold(`Agents active (${entries.length})\n`));
-  for (const e of entries) {
-    const id = e.displayName ?? e.agentId ?? e.id;
-    const model = e.model
-      ? chalk.dim(` ${e.provider ? `${e.provider}/` : ''}${e.model}`)
-      : e.provider
-        ? chalk.dim(` ${e.provider}`)
-        : '';
-    // `~` marks inferred (adapter-derived) identity, not harness-reported.
-    const mark = e.verified ? '' : chalk.dim('~');
-    const lane = e.laneId ? chalk.dim(` ⤷ ${e.laneId}`) : '';
-    const work = censusWorkLabel(e);
-    const workLabel = work ? ` → ${work}` : '';
-    const at = formatRelativeTime(e.lastActivity);
-    const dir = e.dir ? chalk.dim(` · ${e.dir}`) : '';
-    console.log(
-      `  ${chalk.cyan(e.harness)}${mark} ${chalk.bold(id)}${model} ${chalk.dim(`· ${at}`)}${lane}${workLabel}${dir}`,
-    );
-  }
-}
-
-program
-  .command('who')
-  .description('Show agents currently working in this repo (ambient presence)')
-  .option(
-    '--census',
-    'Merge harness-native activity (opencode DB, Claude Code) with the ledger',
-  )
-  .option('--scope <path>', 'Directory tree to census (defaults to --path)')
-  .option('--stale <ms>', 'Staleness window in ms', (v) => parseInt(v, 10))
-  .option('--json', 'Emit machine-readable JSON (no color)')
-  .option('-p, --path <path>', 'Repository path', '.')
-  .action(async (opts) => {
-    const rootPath = resolveRepoRoot(opts.path);
-    // Refresh our own heartbeat first so `who` always includes the caller.
-    let selfId: string | undefined;
-    if (process.env.TRELLIS_LANE_ID || process.env.TRELLIS_SESSION_ID) {
-      const self = gatherPresence(rootPath);
-      writeHeartbeat(rootPath, self);
-      selfId = self.sessionId;
-    }
-
-    if (opts.census) {
-      const entries = await readCensus(opts.scope ?? opts.path ?? '.', {
-        staleMs: opts.stale,
-      });
-      if (opts.json) {
-        console.log(JSON.stringify({ agents: entries }, null, 2));
-      } else {
-        printCensus(entries);
-      }
-      return;
-    }
-
-    const peers = readPresence(rootPath, {
-      staleMs: opts.stale,
-      selfSessionId: selfId,
-    });
-
-    if (peers.length === 0) {
-      if (opts.json) {
-        console.log(JSON.stringify({ agents: [] }, null, 2));
-      } else {
-        console.log(chalk.dim('No other agents active in this repo.'));
-      }
-      return;
-    }
-
-    if (opts.json) {
-      console.log(JSON.stringify({ agents: peers }, null, 2));
-      return;
-    }
-
-    console.log(chalk.bold(`Agents working here (${peers.length})\n`));
-    for (const p of peers) {
-      const at = formatRelativeTime(p.lastHeartbeat);
-      const work = p.claimedIssueId
-        ? ` → ${p.claimedIssueId}${p.claimedIssueTitle ? ` ${chalk.dim(p.claimedIssueTitle)}` : ''}`
-        : p.branch
-          ? ` → ${chalk.dim(p.branch)}`
-          : '';
-      const lane = p.laneId ? chalk.dim(` ⤷ ${p.laneId}`) : '';
-      console.log(
-        `  ${chalk.cyan(p.client)} ${chalk.bold(p.displayName)} ${chalk.dim(`(${p.agentId})`)} ${chalk.dim(`· ${at}`)}${lane}${work}`,
-      );
-    }
-  });
-
-program
-  .command('agents')
-  .description('Census agents working in a directory tree (ADR 0052)')
-  .option('--scope <path>', 'Directory tree to census', '.')
-  .option('--stale <ms>', 'Staleness window in ms', (v) => parseInt(v, 10))
-  .option('--json', 'Emit machine-readable JSON (no color)')
-  .action(async (opts) => {
-    const entries = await readCensus(opts.scope ?? '.', { staleMs: opts.stale });
-    if (opts.json) {
-      console.log(JSON.stringify({ agents: entries }, null, 2));
-    } else {
-      printCensus(entries);
-    }
-  });
-
-program
-  .command('presence')
-  .description("Manage this session's ambient presence heartbeat")
-  .argument('[action]', '"announce" or "clear" (default: announce)')
-  .option(
-    '--client <client>',
-    'Client/provider tag (opencode|claude|gemini|codex)',
-  )
-  .option('--status <status>', 'active | idle | away', 'active')
-  .option('-p, --path <path>', 'Repository path', '.')
-  .action((action, opts) => {
-    const rootPath = resolveRepoRoot(opts.path);
-
-    if (action === 'clear') {
-      const sessionId = resolveSessionId();
-      clearHeartbeat(rootPath, sessionId);
-      console.log(chalk.green('✓ Presence cleared'));
-      return;
-    }
-
-    const info = gatherPresence(rootPath);
-    if (opts.client) info.client = opts.client;
-    info.status = opts.status as PresenceInfo['status'];
-    writeHeartbeat(rootPath, info);
-    console.log(
-      chalk.green(
-        `✓ Presence announced as ${info.displayName} (${info.client})`,
-      ),
-    );
   });
 
 // ---------------------------------------------------------------------------
