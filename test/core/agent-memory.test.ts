@@ -61,19 +61,10 @@ describe('GraphContextManager', () => {
   let ctx: GraphContextManager;
 
   const waitMessages = async (count: number) => {
-    for (let i = 0; i < 150; i++) {
-      await ctx.awaitPersistence();
-      const messages = kernel.listEntities('Message');
-      const convId = ctx.getConversationId();
-      const hasLinks =
-        messages.length >= count &&
-        (!convId ||
-          kernel.getStore().getLinksByEntityAndAttribute(convId, 'hasMessage')
-            .length >= count);
-      if (hasLinks) break;
-      await new Promise((r) => setTimeout(r, 20));
+    for (let i = 0; i < 50; i++) {
+      if (kernel.listEntities('Message').length >= count) break;
+      await new Promise(r => setTimeout(r, 20));
     }
-    await ctx.awaitPersistence();
   };
 
   beforeEach(() => {
