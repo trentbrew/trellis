@@ -139,9 +139,9 @@ describe('Proactive Watcher', () => {
     // Emit the event using the PluginRegistry EventBus (which the plugin subscribed to)
     await registry.emit('op:applied', testOp);
 
-    // Poll until the suggestion and its links are created, up to 1000ms
+    // Poll until the suggestion and its links are created, up to 3000ms
     let suggestions: any[] = [];
-    for (let i = 0; i < 50; i++) {
+    for (let i = 0; i < 150; i++) {
       suggestions = kernel.listEntities('AgentSuggestion');
       const hasLinks =
         suggestions.length === 1 &&

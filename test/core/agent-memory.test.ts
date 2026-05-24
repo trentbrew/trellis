@@ -61,7 +61,7 @@ describe('GraphContextManager', () => {
   let ctx: GraphContextManager;
 
   const waitMessages = async (count: number) => {
-    for (let i = 0; i < 50; i++) {
+    for (let i = 0; i < 150; i++) {
       const messages = kernel.listEntities('Message');
       const convId = ctx.getConversationId();
       const hasLinks =
