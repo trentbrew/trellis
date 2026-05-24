@@ -7482,6 +7482,10 @@ program
     console.log(chalk.cyan('  Installing Trellis agent skills...'));
     console.log(chalk.dim(`  Running: npx ${skillsArgs.join(' ')}\n`));
 
+    if (process.env.TRELLIS_CLI_DRY_RUN === '1') {
+      return;
+    }
+
     const result = spawnSync('npx', skillsArgs, {
       stdio: 'inherit',
       shell: true,
