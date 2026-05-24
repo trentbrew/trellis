@@ -158,10 +158,22 @@ async function runInit(
   }
 
   if (!hasProfile()) {
-    await onboardFirstRun({
-      interactive: isInteractive,
-      identityFlag: opts.identity,
-    });
+    const identity = hasIdentity(rootPath)
+      ? loadIdentity(join(rootPath, '.trellis'))
+      : null;
+
+    if (isInteractive) {
+      console.log(chalk.cyan("\n  Welcome to Trellis! Let's get you set up."));
+      const newProfile = await promptForProfile({
+        name: identity?.displayName,
+      });
+      saveProfile(newProfile);
+      console.log(
+        chalk.green('  ✓ Profile saved to ~/.trellis/profile.json\n'),
+      );
+    } else {
+      updateProfile({ name: identity?.displayName || 'Unknown' });
+    }
   }
 
   const preInfer = await inferProjectContext(rootPath);
@@ -205,21 +217,23 @@ async function runInit(
     if (setupType === 'minimal') {
       footprint = 'minimal';
       framework = detectedFramework || 'none';
-      indexWorkspace = false;
 
       // Auto-detect active/relevant IDEs
       const ides: string[] = [];
       const envKeys = Object.keys(process.env).join(',').toLowerCase();
-      if (process.env.TERM_PROGRAM === 'Devin' || envKeys.includes('devin')) {
-        ides.push('devin');
+      if (
+        process.env.TERM_PROGRAM === 'Windsurf' ||
+        envKeys.includes('windsurf')
+      ) {
+        ides.push('windsurf');
       } else if (
         process.env.TERM_PROGRAM === 'vscode' ||
         envKeys.includes('cursor')
       ) {
         ides.push('cursor');
       } else {
-        // Default to both Cursor and Devin to cover bases
-        ides.push('cursor', 'devin');
+        // Default to both Cursor and Windsurf to cover bases
+        ides.push('cursor', 'windsurf');
       }
       selectedIdes = ides;
       plugins = [];
@@ -267,9 +281,9 @@ async function runInit(
           checked: selectedIdes.includes('cursor') || selectedIdes.length === 0,
         },
         {
-          name: 'Devin',
-          value: 'devin',
-          checked: selectedIdes.includes('devin'),
+          name: 'Windsurf',
+          value: 'windsurf',
+          checked: selectedIdes.includes('windsurf'),
         },
         {
           name: 'Claude Desktop',
@@ -505,14 +519,13 @@ program
                 return;
               }
 
-              const label =
-                progress.phase === 'discovering'
-                  ? 'Discovering…'
-                  : progress.phase === 'hashing'
-                    ? 'Hashing…'
-                    : progress.phase === 'scaffolding'
-                      ? 'Scaffolding…'
-                      : 'Scanning…';
+    await runInit(rootPath, {
+      interactive:
+        process.stdout.isTTY && !process.argv.includes('--no-interactive'),
+      ides: opts.ides,
+      framework: opts.framework,
+      footprint: opts.footprint,
+    });
 
     console.log(chalk.green('✓ Initialized Trellis repository'));
     const engine = new TrellisVcsEngine({ rootPath });
@@ -529,12 +542,30 @@ program
       console.log(
         `  ${chalk.dim('Files indexed:')}  ${configResult.filesIndexed}`,
       );
-      console.log(
-        `  ${chalk.dim('Ops:')}            ${configResult.opsCreated} initial ${configResult.opsCreated === 1 ? 'operation' : 'operations'
-        }`,
-      );
-      console.log(`  ${chalk.dim('Config:')}         .trellis/config.json`);
-      console.log(`  ${chalk.dim('Op log:')}         .trellis/ops.json`);
+    }
+    if (preInfer.ecosystem && preInfer.ecosystem !== 'unknown') {
+      console.log(`  ${chalk.dim('Ecosystem:')}      ${preInfer.ecosystem}`);
+    }
+    console.log();
+    console.log(chalk.bold('Next steps:'));
+    console.log();
+    console.log(
+      `  ${chalk.cyan('trellis status')}     Check repository status`,
+    );
+    console.log(`  ${chalk.cyan('trellis log')}        View recent history`);
+    console.log(
+      `  ${chalk.cyan('trellis branch')}     List or create branches`,
+    );
+    console.log(
+      `  ${chalk.cyan('trellis milestone')}  Create narrative checkpoints`,
+    );
+    console.log(
+      `  ${chalk.cyan('trellis garden')}     Discover abandoned work`,
+    );
+    console.log(
+      `  ${chalk.cyan('trellis issue')}      Create and track issues`,
+    );
+    if (preInfer.confidence !== 'high') {
       console.log(
         `  ${chalk.dim('Agent context:')}  .trellis/agents/AGENTS.md`,
       );
@@ -6096,23 +6127,9 @@ db.command('serve')
     }
 
     const port = opts.port ? parseInt(opts.port) : (config.port ?? 3000);
-    const { DEFAULT_TENANT, resolvePoolBackendFromEnv } =
-      await import('../server/tenancy.js');
-    const backendOpts = resolvePoolBackendFromEnv();
-    const pool = new TenantPool(
-      config.dbPath,
-      backendOpts ? { backend: backendOpts } : undefined,
-    );
-    await pool.preload(DEFAULT_TENANT);
+    const pool = new TenantPool(config.dbPath);
     const { startServerCrossRuntime } = await import('../server/server.js');
-    // ADR 0013 — mount /rt so joinPresence({ relayUrl }) works in local dev
-    // (cross-browser). Cross-tab still works via BroadcastChannel without this.
-    const server = await startServerCrossRuntime({
-      port,
-      config,
-      pool,
-      presenceRelay: true,
-    });
+    const server = await startServerCrossRuntime({ port, config, pool });
 
     console.log(chalk.green(`✓ Trellis DB running`));
     console.log(chalk.dim(`  URL:  http://localhost:${port}`));
@@ -7434,7 +7451,9 @@ cmsCmd
       }
     } catch (err: any) {
       const msg = err?.message ?? String(err);
-      console.error(chalk.red(`✗ Could not reach Trellis server at ${opts.url}`));
+      console.error(
+        chalk.red(`✗ Could not reach Trellis server at ${opts.url}`),
+      );
       console.error(chalk.dim(`  ${msg}`));
       console.error(
         chalk.dim(
@@ -7442,6 +7461,41 @@ cmsCmd
         ),
       );
       process.exit(1);
+    }
+  });
+
+// ---------------------------------------------------------------------------
+
+program
+  .command('skills')
+  .description('Install Trellis agent skills using the skills CLI (npx skills)')
+  .argument('[args...]', 'Additional arguments to pass to the skills CLI')
+  .allowUnknownOption()
+  .action(async () => {
+    const skillsIndex = process.argv.indexOf('skills');
+    const extraArgs =
+      skillsIndex !== -1 ? process.argv.slice(skillsIndex + 1) : [];
+
+    const { spawnSync } = await import('child_process');
+
+    const skillsArgs = ['skills', 'add', 'trentbrew/trellis', ...extraArgs];
+    console.log(chalk.cyan('  Installing Trellis agent skills...'));
+    console.log(chalk.dim(`  Running: npx ${skillsArgs.join(' ')}\n`));
+
+    const result = spawnSync('npx', skillsArgs, {
+      stdio: 'inherit',
+      shell: true,
+    });
+
+    if (result.error) {
+      console.error(
+        chalk.red(`\n✗ Failed to run skills CLI: ${result.error.message}`),
+      );
+      process.exit(1);
+    }
+
+    if (result.status !== 0) {
+      process.exit(result.status ?? 1);
     }
   });
 
