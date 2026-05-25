@@ -133,14 +133,7 @@ async function runInit(
     explicitIndexWorkspace?: boolean;
     identity?: 'new' | 'existing' | 'skip';
   } = {},
-): Promise<{
-  selectedIdes: string[];
-  footprint: string;
-  framework: string;
-  opsCreated: number;
-  filesIndexed: number;
-  indexWorkspace: boolean;
-}> {
+): Promise<{ selectedIdes: string[]; footprint: string; framework: string }> {
   const isInteractive =
     opts.interactive !== false &&
     process.stdout.isTTY &&
@@ -151,9 +144,6 @@ async function runInit(
       selectedIdes: opts.ides || [],
       footprint: opts.footprint || 'standard',
       framework: opts.framework || 'none',
-      opsCreated: 0,
-      filesIndexed: 0,
-      indexWorkspace: opts.indexWorkspace ?? false,
     };
   }
 
@@ -444,14 +434,7 @@ async function runInit(
     }
   }
 
-  return {
-    selectedIdes,
-    footprint,
-    framework,
-    opsCreated: result.opsCreated,
-    filesIndexed: result.filesIndexed,
-    indexWorkspace: result.indexWorkspace,
-  };
+  return { selectedIdes, footprint, framework };
 }
 
 // ---------------------------------------------------------------------------
@@ -519,7 +502,7 @@ program
                 return;
               }
 
-    await runInit(rootPath, {
+    const configResult = await runInit(rootPath, {
       interactive:
         process.stdout.isTTY && !process.argv.includes('--no-interactive'),
       ides: opts.ides,
@@ -547,7 +530,7 @@ program
       console.log(`  ${chalk.dim('Ecosystem:')}      ${preInfer.ecosystem}`);
     }
     console.log();
-    console.log(chalk.bold('Next steps:'));
+    console.log(chalk.bold('Next steps (VCS):'));
     console.log();
     console.log(
       `  ${chalk.cyan('trellis status')}     Check repository status`,
@@ -633,6 +616,26 @@ program
     } catch (error) {
       handleCliError(error);
     }
+    console.log();
+    console.log(chalk.bold('Semantic Substrate (Live local services):'));
+    console.log();
+    console.log(
+      `  ${chalk.cyan('trellis web')}        Launch local web client / graph visualizer`,
+    );
+    console.log(
+      `  ${chalk.cyan('trellis query')}      Run EQL-S semantic queries against your code graph`,
+    );
+    if (configResult.selectedIdes.length > 0) {
+      console.log(
+        `  ${chalk.cyan('Agent Rules')}       Active for ${chalk.bold(configResult.selectedIdes.join(', '))}. Agents will auto-detect the graph.`,
+      );
+    }
+    console.log();
+    console.log(
+      chalk.dim(
+        'The causal stream is now active. Every file change will be tracked.',
+      ),
+    );
   });
 
 // ---------------------------------------------------------------------------
