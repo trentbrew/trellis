@@ -64,19 +64,7 @@ vscode-extension/node_modules/
 notes/
 rug/
 
-# Playwright MCP snapshots
-.playwright-mcp/
 
-# Playwright e2e artifacts (root)
-/test-results/
-/playwright-report/
-
-# Examples — deps, build output, local runtime data
-examples/**/node_modules/
-examples/**/dist/
-examples/**/.data/
-examples/graph-nav/.graph-nav-db/
-.trellis/
-
-# Vendored admin UI bundle (see `npm run sync:ui`); `dist/` above would hide it.
-!src/ui/@trellis.computer/ui/dist/
+# local deploy state / secrets (never commit)
+.trellis-db.json
+.trellis-deploy/

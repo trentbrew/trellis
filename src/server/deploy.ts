@@ -126,37 +126,40 @@ export async function deploy(opts: DeployOptions): Promise<DeployResult> {
     'esm',
   ]);
 
-  // ── Step 4: Ensure Sprite exists + public URL ─────────────────────────────
-  onProgress(`Ensuring Sprite: ${name}...`);
-  await ensureSprite(name);
-  onProgress('Configuring public URL...');
-  await ensureSpritePublicAccess(name);
-  const url = await resolveSpritePublicUrl(name);
+  // ── Step 4: Upload bundle to Sprite ──────────────────────────────────────
+  onProgress(`Uploading to Sprite: ${name}...`);
+  await runSpriteCmd(['exec', '-s', name, '--', 'mkdir', '/home/sprite/trellis-db']).catch(
+    () => {},
+  );
+  await runSpriteCmd(['exec', '-s', name, '--', 'mkdir', '/home/sprite/trellis-db/data']).catch(
+    () => {},
+  );
 
   // ── Step 5: Upload bundle to Sprite ─────────────────────────────────────
   onProgress(`Uploading to Sprite: ${name}...`);
   await runSpriteExec(name, 'mkdir -p /home/sprite/trellis-db');
   await runSpriteCopy(bundlePath, name, '/home/sprite/trellis-db/server.js');
 
-  // ── Step 6: Install Bun on the Sprite (if needed) ─────────────────────────
-  onProgress('Ensuring Bun is installed...');
-  const bunPath = await runSpriteExec(name, SPRITE_ENSURE_BUN_SH);
-  if (!bunPath.includes('bun')) {
-    throw new Error(`Bun install failed on sprite ${name}: ${bunPath || '(no output)'}`);
-  }
-
-  // ── Step 7: Register Trellis DB as a Sprite service (survives hibernation) ─
-  // `services delete` alone does not reclaim the port if an orphaned bun process
-  // from a prior boot is still bound to 8080 — stop explicitly before recreate.
-  onProgress('Stopping previous server...');
-  await runSpriteExec(name, SPRITE_STOP_TRELLIS_DB_SH);
-
-  onProgress('Starting server (sprite-env service)...');
-  const bun = bunPath.trim().split('\n').pop()!.trim();
-  await runSpriteExec(
-    name,
-    spriteStartTrellisDbSh({ bun, port: listenPort }),
+  // ── Step 5: Start server (background exec; Sprites CLI no longer has --detach) ─
+  onProgress('Starting server...');
+  const proc = Bun.spawn(
+    [
+      'sprite',
+      'exec',
+      '-s',
+      name,
+      '--file',
+      `${bundlePath}:/home/sprite/trellis-db/server.js`,
+      '--',
+      '/.sprite/bin/bun',
+      'run',
+      '/home/sprite/trellis-db/server.js',
+    ],
+    { stdout: 'pipe', stderr: 'pipe' },
   );
+  // Detach — server keeps running in the sprite session
+  void proc.exited;
+  await new Promise((r) => setTimeout(r, 3000));
 
   onProgress('Waiting for health check...');
   await waitForDeployHealth(url, 60_000);
@@ -334,6 +337,6 @@ await startServer({
 });
 
 console.log('Trellis DB running on port ${opts.port}');
-console.log(\`Listening on port ${opts.port}\`);
+console.log(\`URL: https://\${process.env.SPRITE_NAME ?? 'localhost'}.sprites.app\`);
 `;
 }
