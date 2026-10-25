@@ -64,6 +64,8 @@ vscode-extension/node_modules/
 notes/
 rug/
 
+# Founder application drafts (live under ~/turtle/company/funding/)
+docs/applications/
 
 # local deploy state / secrets (never commit)
 .trellis-db.json
