@@ -1,0 +1,33 @@
+{
+  "id": "vcs",
+  "version": "0.1.0",
+  "description": "Trellis VCS issue, lane, milestone, decision, cycle and telos vocabulary for agents.",
+  "types": [
+    "Issue",
+    "AgentLane",
+    "Milestone",
+    "Decision",
+    "Cycle",
+    "Telos"
+  ],
+  "capabilities": [
+    "capability:vcs.issue.read",
+    "capability:vcs.issue.write",
+    "capability:vcs.lane.write",
+    "capability:vcs.milestone.write",
+    "capability:vcs.decision.write"
+  ],
+  "skills": [
+    {
+      "id": "vcs",
+      "path": "skills/vcs/SKILL.md",
+      "appliesTo": [
+        "trellis-repo"
+      ]
+    }
+  ],
+  "mcpServer": {
+    "name": "trellis-vcs",
+    "command": "turtle-trellis-mcp"
+  }
+}

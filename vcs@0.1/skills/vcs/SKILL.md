@@ -1,0 +1,85 @@
+---
+name: vcs
+description: Work in a Trellis-tracked repository using issues, agent lanes, milestones, decisions and presence. Use when .trellis/config.json exists, before starting or closing work, when changing branches or worktrees, or when a task needs a durable decision or checkpoint.
+---
+
+# VCS work in a Trellis repository
+
+This is an **interactive lifecycle protocol**, not `trellis workflow run`. Use the Trellis CLI for state changes; if the harness exposes `trellis_*` MCP tools, prefer them. Never edit `.trellis/ops.json`, `kernel.db`, or other kernel files directly.
+
+## Detect the repository and its prefix
+
+- A Trellis repo has `.trellis/config.json`.
+- Read its `issuePrefix`. If it is missing, stop and ask before creating issues. Do **not** silently mint `TRL`.
+- `TRL` is reserved for the system repo (`turtlehq/turtleos`). Never use another repo's prefix.
+- Existing `TRL-*` ids in other repos are legacy aliases. Do not rewrite them.
+
+## At session start
+
+1. Prefer `turtle-status` when it exists; otherwise run `trellis status` and `trellis whereami`.
+2. Run `trellis issue list` and look at `queue` / `in_progress` before inventing work.
+3. Run `trellis who` to see peers, lanes and claims.
+4. Announce presence: `trellis presence announce --client <client>`. Refresh it before long tasks or when returning after a pause.
+
+## Claim and isolate
+
+- `trellis issue start <ID>` creates and enters an agent lane (and usually a branch). Use `--no-lane` / `--no-branch` only when the repo's policy explicitly says so.
+- If the command prints `export TRELLIS_LANE_ID=…`, keep that environment variable for the session. Keep `TRELLIS_SESSION_ID` stable.
+- Run `trellis lane status`. Work in the lane worktree it reports, not the main tree.
+- One agent owns one lane. Never edit another agent's worktree or promote their lane.
+- If blocked, use `trellis issue block <ID> <blocker>` or `trellis issue pause <ID> -n "why and what must happen first"`; do not silently drop the work.
+
+## Do the work
+
+- Inspect the issue first: `trellis issue show <ID>`. If `docs/issues/<ID>/` exists, read it.
+- If the host provides `turtle-commit`, use it for writes:
+  `turtle-commit --reason "..." [paths]`
+  It commits and records a decision. If there is no host wrapper, follow the repo's documented commit policy. Do not use plain `git commit` when a wrapper is provided.
+- Record decisions through the host's commit/decision wrapper (`turtle-commit` on TurtleOS, `turtle-record-decision` elsewhere). `trellis decision` is the read/inspect surface (`list`, `show`, `chain`).
+- Checkpoint validated chunks with `trellis milestone create -m "..."` and/or `trellis checkpoint`.
+- Keep presence fresh while working: `trellis presence announce --client <client>` or `trellis who`.
+
+## Verify and finish
+
+- Run `trellis issue check <ID>` to execute its acceptance criteria. Fix failures.
+- Mark criteria passed with `trellis issue ac-pass <ID> <n>` only after verifying them. Never game the criteria gate.
+- Review the lane with `trellis lane diff <LANE_ID>`. When the work is ready, `trellis lane promote <LANE_ID>` (if using lanes).
+- Close with `trellis issue close <ID> --confirm` when criteria pass. A confirmed close may auto-promote the bound lane.
+- Run `trellis presence clear` when the session ends if presence is not managed by a harness heartbeat.
+- Finish with `turtle-status` or `trellis status`; confirm there is no stale lane or presence.
+
+## Prefix rules
+
+- A repo's configured prefix is local to that repo. `TRL` is only for the system repo.
+- If `turtle-vcs-prefixes` is available, run `turtle-vcs-prefixes check` before creating issues in a new repo.
+- Do not change a prefix unless explicitly asked. If asked, use `turtle-vcs-prefixes set <repo> <PREFIX>`; it checks collisions and preserves existing issue ids.
+- A prefix change affects new issues only. Old ids remain valid aliases.
+
+## Safety rules
+
+- Never edit the op log, kernel database, or issue history by hand.
+- Never close an issue, force-promote a lane, or delete a decision/milestone without explicit instruction.
+- Never commit unrelated changes, rewrite history, or push unless asked.
+- Never share a lane/worktree with another agent.
+- If the lane or presence environment is missing, say so. Do not fabricate a claim.
+
+## Quick reference
+
+```bash
+trellis status
+trellis whereami
+trellis issue list
+trellis issue show <ID>
+trellis issue start <ID>
+trellis lane status
+trellis lane diff <LANE_ID>
+trellis lane promote <LANE_ID>
+trellis issue check <ID>
+trellis issue ac-pass <ID> <n>
+trellis issue close <ID> --confirm
+trellis milestone create -m "..."
+trellis decision list
+trellis presence announce --client <client>
+trellis presence clear
+trellis who
+```
