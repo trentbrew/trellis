@@ -42,3 +42,23 @@ export {
   type CensusOptions,
   type CensusSource,
 } from './census.js';
+
+export {
+  claudeConfigPath,
+  readClaudeUsageCache,
+  quotaFromClaudeCache,
+  readQuotaFacts,
+  mergeQuotaFacts,
+  deriveQuota,
+  quotaForAgent,
+  summarizeQuota,
+  filterByQuota,
+  type QuotaState,
+  type QuotaSource,
+  type QuotaScope,
+  type QuotaLimit,
+  type QuotaFact,
+  type QuotaView,
+  type QuotaFacts,
+  type QuotaReadOptions,
+} from './quota.js';

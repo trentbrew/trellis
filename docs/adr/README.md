@@ -59,6 +59,7 @@ Desk issue: **TRL-35** (W0), **TRL-36** (W1). Plan:
 | [0063](./0063-location-graph-native.md) | Location is graph-native, not a property type | No `location` property type; `Place` entities + role relations + numeric coordinates; text stays a label; geocoding is an adapter/cache (accepted) |
 | [0064](./0064-saved-views-as-kernel-data.md) | Saved views as kernel data | `View` becomes a system type with `targetType`/`targetScope`; `ViewConfig` + EQL-S compiler move to `trellis/view/query`; room MCP `list_views` / `run_view` / `describe_database`; no room plugin hook (proposed) |
 | [0065](./0065-http-batch-writes-and-links-in-reads.md) | HTTP batch writes; links in reads | `POST /batch` compiles create/update/delete/link/unlink into one op (all or nothing) with the caller's `commandId` in provenance; `?links=1` adds `@links` to entity reads (proposed) |
+| [0066](./0066-agent-quota-availability.md) | Agent quota availability | Derived, read-only `quota` view on the liveness census: raw facts in heartbeats + local caches, state/countdown computed at read time; `trellis agents --quota` filters "who is out and when they are back" (proposed) |
 
 ### Product / explorer shell
 

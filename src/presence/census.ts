@@ -29,6 +29,13 @@ import {
   readPresence,
   type PresenceInfo,
 } from './ledger.js';
+import {
+  mergeQuotaFacts,
+  quotaForAgent,
+  readQuotaFacts,
+  type QuotaFact,
+  type QuotaView,
+} from './quota.js';
 
 const require_ = createRequire(import.meta.url);
 
@@ -57,6 +64,10 @@ export interface CensusAgent {
   source: CensusSource;
   /** True when the harness reported the identity (ledger), false when inferred. */
   verified: boolean;
+  /** Raw quota observation from the heartbeat (ADR 0066), when supplied. */
+  quotaFact?: QuotaFact;
+  /** Read-time quota projection; derived once in `readCensus`, never stored. */
+  quota?: QuotaView;
 }
 
 export interface CensusOptions {
@@ -70,6 +81,10 @@ export interface CensusOptions {
   opencodeDbPath?: string;
   /** Override Claude projects dir (tests). */
   claudeProjectsDir?: string;
+  /** Override Claude Code config path holding `cachedUsageUtilization` (tests). */
+  claudeCachePath?: string;
+  /** Disable the inferred Claude usage-cache quota adapter. */
+  includeClaudeQuota?: boolean;
   /** `now` for deterministic tests. */
   now?: number;
 }
@@ -135,6 +150,7 @@ function ledgerToCensus(p: PresenceInfo): CensusAgent {
     lastActivity: p.lastHeartbeat,
     source: 'ledger',
     verified: true,
+    quotaFact: p.quota,
   };
 }
 
@@ -343,6 +359,15 @@ export async function readCensus(
   const now = opts.now ?? Date.now();
   const scopeDir = resolve(scope);
 
+  // Read local quota facts once, then fan the account-scoped Claude fact out to
+  // Claude entries only. All state/countdown derivation happens below, at read
+  // time, so nothing stale is ever persisted (ADR 0066 d2).
+  const quotaFacts = readQuotaFacts({
+    now,
+    claudeCachePath: opts.claudeCachePath,
+    includeClaudeCache: opts.includeClaudeQuota !== false,
+  });
+
   const ledger = fromLedger(scopeDir, opts);
 
   const inferred: CensusAgent[] = [];
@@ -379,6 +404,10 @@ export async function readCensus(
     (entry) => now - new Date(entry.lastActivity).getTime() <= staleMs,
   );
 
+  for (const entry of merged) {
+    entry.quota = quotaForAgent(entry, quotaFacts, now);
+  }
+
   merged.sort(
     (a, b) => new Date(b.lastActivity).getTime() - new Date(a.lastActivity).getTime(),
   );
@@ -389,10 +418,14 @@ export async function readCensus(
 export function mergeCensusAgent(base: CensusAgent, winner: CensusAgent): CensusAgent {
   const out = { ...base } as CensusAgent;
   for (const [k, v] of Object.entries(winner)) {
+    // `quota` is recomputed in readCensus; `quotaFact` needs precedence rules
+    // rather than a blind field overlay (verified beats inferred).
+    if (k === 'quota' || k === 'quotaFact') continue;
     if (v !== undefined && v !== null && v !== '') {
       (out as unknown as Record<string, unknown>)[k] = v;
     }
   }
+  out.quotaFact = mergeQuotaFacts(base.quotaFact, winner.quotaFact);
   out.source = winner.source;
   out.verified = winner.verified;
   out.lastActivity =

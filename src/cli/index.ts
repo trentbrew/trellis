@@ -101,6 +101,11 @@ import {
   type PresenceInfo,
 } from '../presence/ledger.js';
 import { readCensus, censusWorkLabel, type CensusAgent } from '../presence/census.js';
+import {
+  filterByQuota,
+  summarizeQuota,
+  type QuotaView,
+} from '../presence/quota.js';
 import { buildWip, noteEntityAttrs, cycleAttrs } from '../operator/wip.js';
 import { buildCadence, type CadenceSignal } from '../operator/cadence.js';
 import { requireDestructiveConfirm } from '../vcs/destructive-guard.js';
@@ -8133,6 +8138,58 @@ function gatherPresence(rootPath: string): PresenceInfo {
   };
 }
 
+/** Compact countdown: `3h12m`, `45m`, `2d3h` (ADR 0066). */
+function formatCountdown(ms: number): string {
+  const mins = Math.max(0, Math.ceil(ms / 60_000));
+  if (mins < 60) return `${mins}m`;
+  const hours = Math.floor(mins / 60);
+  const remMins = mins % 60;
+  if (hours < 24) return remMins ? `${hours}h${remMins}m` : `${hours}h`;
+  const days = Math.floor(hours / 24);
+  const remHours = hours % 24;
+  return remHours ? `${days}d${remHours}h` : `${days}d`;
+}
+
+/** Action-only quota badge; `ok`/`unknown`/absent stay invisible in the scan. */
+function quotaBadge(q: QuotaView | undefined): string {
+  if (!q || q.state === 'unknown' || q.state === 'ok') return '';
+  const resetAt = q.resetAt ? new Date(q.resetAt) : undefined;
+  const clock = resetAt ? ` ${resetAt.toISOString().slice(11, 16)}Z` : '';
+  const countdown = q.msUntilReset && q.msUntilReset > 0
+    ? formatCountdown(q.msUntilReset)
+    : undefined;
+  // An inferred account cache fans out to every session on that account; say
+  // so, so it is not mistaken for a per-session measurement.
+  const scope = q.verified ? '' : chalk.dim(' (account)');
+  if (q.state === 'exhausted') {
+    return chalk.red(
+      ` · ⛔ quota out${scope}${countdown ? ` · back in ${countdown}` : ''}${clock}`,
+    );
+  }
+  // near
+  const pct = typeof q.percentUsed === 'number' ? ` ${q.percentUsed}%` : '';
+  return chalk.yellow(
+    ` · ⚠ quota${pct}${scope}${countdown ? ` · resets in ${countdown}` : ''}${clock}`,
+  );
+}
+
+/** One-line availability rollup, shown only when something needs attention. */
+function printQuotaSummary(
+  summary: ReturnType<typeof summarizeQuota>,
+): void {
+  if (summary.out === 0 && summary.near === 0) return;
+  const parts: string[] = [];
+  if (summary.out) parts.push(chalk.red(`${summary.out} out of usage`));
+  if (summary.near) parts.push(chalk.yellow(`${summary.near} near limit`));
+  if (summary.nextResetAt) {
+    const ms = Date.parse(summary.nextResetAt) - Date.now();
+    if (ms > 0) {
+      parts.push(chalk.dim(`next reset in ${formatCountdown(ms)} (${summary.nextResetAt})`));
+    }
+  }
+  console.log(chalk.bold(`\n  Quota: ${parts.join(' · ')}`));
+}
+
 /** Render a census listing: harness · identity · model · work · age (ADR 0052). */
 function printCensus(entries: CensusAgent[]): void {
   if (entries.length === 0) {
@@ -8154,8 +8211,9 @@ function printCensus(entries: CensusAgent[]): void {
     const workLabel = work ? ` → ${work}` : '';
     const at = formatRelativeTime(e.lastActivity);
     const dir = e.dir ? chalk.dim(` · ${e.dir}`) : '';
+    const quota = quotaBadge(e.quota);
     console.log(
-      `  ${chalk.cyan(e.harness)}${mark} ${chalk.bold(id)}${model} ${chalk.dim(`· ${at}`)}${lane}${workLabel}${dir}`,
+      `  ${chalk.cyan(e.harness)}${mark} ${chalk.bold(id)}${model} ${chalk.dim(`· ${at}`)}${lane}${workLabel}${dir}${quota}`,
     );
   }
 }
@@ -8169,6 +8227,10 @@ program
   )
   .option('--scope <path>', 'Directory tree to census (defaults to --path)')
   .option('--stale <ms>', 'Staleness window in ms', (v) => parseInt(v, 10))
+  .option(
+    '--quota [state]',
+    'Filter census by quota: out, near, ok, unknown, all (bare = out or near)',
+  )
   .option('--json', 'Emit machine-readable JSON (no color)')
   .option('-p, --path <path>', 'Repository path', '.')
   .action(async (opts) => {
@@ -8182,13 +8244,16 @@ program
     }
 
     if (opts.census) {
-      const entries = await readCensus(opts.scope ?? opts.path ?? '.', {
+      const all = await readCensus(opts.scope ?? opts.path ?? '.', {
         staleMs: opts.stale,
       });
+      const entries = filterByQuota(all, opts.quota);
+      const quotaSummary = summarizeQuota(all);
       if (opts.json) {
-        console.log(JSON.stringify({ agents: entries }, null, 2));
+        console.log(JSON.stringify({ agents: entries, quotaSummary }, null, 2));
       } else {
         printCensus(entries);
+        printQuotaSummary(quotaSummary);
       }
       return;
     }
@@ -8232,13 +8297,20 @@ program
   .description('Census agents working in a directory tree (ADR 0052)')
   .option('--scope <path>', 'Directory tree to census', '.')
   .option('--stale <ms>', 'Staleness window in ms', (v) => parseInt(v, 10))
+  .option(
+    '--quota [state]',
+    'Filter by quota: out, near, ok, unknown, all (bare = out or near)',
+  )
   .option('--json', 'Emit machine-readable JSON (no color)')
   .action(async (opts) => {
-    const entries = await readCensus(opts.scope ?? '.', { staleMs: opts.stale });
+    const all = await readCensus(opts.scope ?? '.', { staleMs: opts.stale });
+    const entries = filterByQuota(all, opts.quota);
+    const quotaSummary = summarizeQuota(all);
     if (opts.json) {
-      console.log(JSON.stringify({ agents: entries }, null, 2));
+      console.log(JSON.stringify({ agents: entries, quotaSummary }, null, 2));
     } else {
       printCensus(entries);
+      printQuotaSummary(quotaSummary);
     }
   });
 

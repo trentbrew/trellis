@@ -12,6 +12,7 @@
  */
 
 import { randomUUID } from 'crypto';
+import type { QuotaFact } from './quota.js';
 import {
   existsSync,
   mkdirSync,
@@ -53,8 +54,13 @@ export interface PresenceInfo {
   claimedIssueId?: string;
   /** Title of the claimed issue, for quick scan. */
   claimedIssueTitle?: string;
-  /** Self-reported liveness. */
+  /** Self-reported liveness. Distinct from quota availability (ADR 0066). */
   status: 'active' | 'idle' | 'away';
+  /**
+   * Raw quota observation written by the harness at the turn boundary
+   * (ADR 0066). Optional: adapters degrade to `unknown` when absent.
+   */
+  quota?: QuotaFact;
   /** ISO timestamp this session first announced. */
   startedAt: string;
   /** ISO timestamp of the last heartbeat (drives staleness pruning). */
