@@ -19,7 +19,7 @@ This is an **interactive lifecycle protocol**, not `trellis workflow run`. Use t
 1. Prefer `turtle-status` when it exists; otherwise run `trellis status` and `trellis whereami`.
 2. Run `trellis issue list` and look at `queue` / `in_progress` before inventing work.
 3. Run `trellis who` to see peers, lanes and claims.
-4. Announce presence: `trellis presence announce --client <client>`. Refresh it before long tasks or when returning after a pause.
+4. Presence: if the host maintains a heartbeat, it is automatic. Otherwise run `trellis presence announce --client <client>` with a **stable** `TRELLIS_SESSION_ID` (the harness session id or a deterministic kind:pid key), never a fresh random id per call.
 
 ## Claim and isolate
 
@@ -37,7 +37,7 @@ This is an **interactive lifecycle protocol**, not `trellis workflow run`. Use t
   It commits and records a decision. If there is no host wrapper, follow the repo's documented commit policy. Do not use plain `git commit` when a wrapper is provided.
 - Record decisions through the host's commit/decision wrapper (`turtle-commit` on TurtleOS, `turtle-record-decision` elsewhere). `trellis decision` is the read/inspect surface (`list`, `show`, `chain`).
 - Checkpoint validated chunks with `trellis milestone create -m "..."` and/or `trellis checkpoint`.
-- Keep presence fresh while working: `trellis presence announce --client <client>` or `trellis who`.
+- Presence is ephemeral. Let the host heartbeat keep it fresh; if there is none, refresh with the same stable session id. Do not mint a new session per call.
 
 ## Verify and finish
 
