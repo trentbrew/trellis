@@ -106,3 +106,59 @@ function editDistance(a: string, b: string): number {
   }
   return dp[m][n];
 }
+
+export interface AcceptanceCriterionArg {
+  description: string;
+  command?: string;
+}
+
+const TEST_PREFIX = 'test:';
+
+/**
+ * Turn `issue create --ac` values into criteria (TRL-73).
+ *
+ * `--ac` is variadic, and commander flattens every value from every `--ac`
+ * into one list, so `--ac "text" "test:cmd"` and `--ac "text" --ac "test:cmd"`
+ * arrive identically. The rule:
+ *
+ * - A plain value is a criterion description.
+ * - A `test:<cmd>` value right after a plain value becomes that criterion's
+ *   command. Before TRL-73 it became a second criterion whose description was
+ *   the command.
+ * - A `test:<cmd>` value with no plain value before it (first, or after another
+ *   `test:`) is a criterion of its own, with the command as its description.
+ *   This keeps the documented `--ac "test:bun test x" --ac "Handles y"` form
+ *   unchanged.
+ *
+ * Throws on an empty `test:` command. Before this it silently made a criterion
+ * with no description and no command.
+ */
+export function parseAcceptanceCriteriaArgs(
+  values: readonly string[],
+): AcceptanceCriterionArg[] {
+  const out: AcceptanceCriterionArg[] = [];
+  let open: AcceptanceCriterionArg | undefined;
+
+  for (const value of values) {
+    if (!value.startsWith(TEST_PREFIX)) {
+      open = { description: value };
+      out.push(open);
+      continue;
+    }
+
+    const command = value.slice(TEST_PREFIX.length).trim();
+    if (!command) {
+      throw new Error(
+        `--ac "${value}" has no command. Use --ac "description" "test:<command>".`,
+      );
+    }
+    if (open) {
+      open.command = command;
+      open = undefined;
+    } else {
+      out.push({ description: command, command });
+    }
+  }
+
+  return out;
+}

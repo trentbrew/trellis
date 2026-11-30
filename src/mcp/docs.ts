@@ -247,7 +247,7 @@ trellis issue unblock TRL-3 --blocked-by TRL-1
 ## Best Practices
 - Always use \`trellis issue start\` (not just branch) — creates linked branch with traceability
 - Add acceptance criteria on creation so closure is unambiguous
-- Use \`--ac "test:bun test <path>"\` for automated test criteria
+- Use \`--ac "test:bun test <path>"\` for automated test criteria, or \`--ac "<description>" "test:<cmd>"\` to give a described criterion its command
 - Always \`pause\` before context-switching to another issue
 `,
   },

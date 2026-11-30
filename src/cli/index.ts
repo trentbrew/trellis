@@ -55,7 +55,11 @@ import { importGitBug } from '../git/git-bug-importer.js';
 import { importGitHub } from '../git/github-importer.js';
 import { exportToGit } from '../git/git-exporter.js';
 import { buildRepoExamples } from './examples.js';
-import { validateIssueCreateTitle } from './issue-create-guard.js';
+import {
+  validateIssueCreateTitle,
+  parseAcceptanceCriteriaArgs,
+  type AcceptanceCriterionArg,
+} from './issue-create-guard.js';
 import {
   createIdentity,
   saveIdentity,
@@ -2244,7 +2248,7 @@ issueCmd
   )
   .option(
     '--ac <criteria...>',
-    'Acceptance criteria. Prefix with "test:" for test commands',
+    'Acceptance criteria. "test:<cmd>" right after a description sets that criterion\'s test command; on its own it adds a test-only criterion',
   )
   .option('-p, --path <path>', 'Repository path', '.')
   .action(async (opts) => {
@@ -2266,14 +2270,13 @@ issueCmd
       ? opts.labels.split(',').map((l: string) => l.trim())
       : undefined;
 
-    const criteria = opts.ac
-      ? opts.ac.map((ac: string) => {
-        if (ac.startsWith('test:')) {
-          return { description: ac.slice(5), command: ac.slice(5) };
-        }
-        return { description: ac };
-      })
-      : undefined;
+    let criteria: AcceptanceCriterionArg[] | undefined;
+    try {
+      criteria = opts.ac ? parseAcceptanceCriteriaArgs(opts.ac) : undefined;
+    } catch (err) {
+      console.error(chalk.red((err as Error).message));
+      process.exit(1);
+    }
 
     const op = await engine.createIssue(opts.title, {
       issueType: opts.type,
