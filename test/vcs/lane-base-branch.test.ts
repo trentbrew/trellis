@@ -6,7 +6,8 @@
  * branch.
  */
 import { describe, test, expect, beforeEach, afterEach } from 'vitest';
-import { mkdirSync, readFileSync, rmSync } from 'fs';
+import { execFileSync } from 'child_process';
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
 import { TrellisVcsEngine } from '../../src/engine.js';
@@ -183,5 +184,86 @@ describe('lane base — closed issue branch', () => {
 
     expect(meta.baseBranch).toBe('main');
     expect(meta.targetBranch).toBe('main');
+  });
+});
+
+describe('lane git base — integration branch', () => {
+  const root = `${TEST_ROOT}-git`;
+  const file = join(root, 'app.txt');
+  const git = (cwd: string, ...args: string[]) =>
+    execFileSync('git', ['-C', cwd, ...args], {
+      encoding: 'utf-8',
+      stdio: 'pipe',
+    }).trim();
+
+  beforeEach(() => {
+    rmSync(root, { recursive: true, force: true });
+    mkdirSync(root, { recursive: true });
+  });
+
+  afterEach(() => {
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  function commit(content: string): string {
+    writeFileSync(file, content);
+    git(root, 'add', 'app.txt');
+    git(root, 'commit', '-m', content.trim());
+    return git(root, 'rev-parse', 'HEAD');
+  }
+
+  // The turtleos shape: worktreeBind, a closed issue's branch current, git
+  // `main` behind the checked-out HEAD, and a dirty file.
+  test('a fallback lane starts at HEAD, not a stale git main, and keeps dirt', async () => {
+    git(root, 'init', '-b', 'main');
+    git(root, 'config', 'user.email', 'test@trellis.dev');
+    git(root, 'config', 'user.name', 'Test');
+    const stale = commit('old\n');
+    git(root, 'checkout', '-b', 'work');
+    const head = commit('new\n');
+
+    const engine = new TrellisVcsEngine({ rootPath: root });
+    await engine.initRepo();
+    engine.setCheckpointThreshold(0);
+    const op = await engine.createIssue('Parked', {
+      criteria: [{ description: 'OK', command: 'true' }],
+    });
+    const id = op.vcs!.issueId!;
+    await engine.startIssue(id, { lane: false });
+    const branch = engine.getCurrentBranch();
+    await engine.runCriteria(id);
+    await engine.closeIssue(id, { confirm: true });
+    engine.switchBranch(branch);
+    writeFileSync(file, 'dirty\n');
+
+    const lane = await engine.createLane();
+
+    expect(lane.baseBranch).toBe('main');
+    expect(git(lane.worktreePath!, 'rev-parse', 'HEAD')).toBe(head);
+    expect(readFileSync(join(lane.worktreePath!, 'app.txt'), 'utf-8')).toBe(
+      'dirty\n',
+    );
+    expect(git(root, 'rev-parse', 'main')).toBe(stale);
+  });
+
+  test('a configured git.branch is the integration git base', async () => {
+    git(root, 'init', '-b', 'main');
+    git(root, 'config', 'user.email', 'test@trellis.dev');
+    git(root, 'config', 'user.name', 'Test');
+    commit('old\n');
+    git(root, 'checkout', '-b', 'trunk');
+    const trunk = commit('trunk\n');
+    git(root, 'checkout', '-b', 'work');
+    commit('new\n');
+
+    const engine = new TrellisVcsEngine({
+      rootPath: root,
+      git: { branch: 'trunk' },
+    });
+    await engine.initRepo();
+
+    const lane = await engine.createLane();
+
+    expect(git(lane.worktreePath!, 'rev-parse', 'HEAD')).toBe(trunk);
   });
 });
