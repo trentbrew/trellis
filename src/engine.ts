@@ -369,6 +369,7 @@ export class TrellisVcsEngine {
       indexWorkspace: opts.indexWorkspace ?? DEFAULT_CONFIG.indexWorkspace,
       issuePrefix: opts.issuePrefix ?? DEFAULT_CONFIG.issuePrefix,
       lanes: opts.lanes,
+      git: opts.git,
     };
     this.agentId = opts.agentId ?? `agent:${process.env.USER ?? 'unknown'}`;
     this.provenance = opts.provenance ?? PROVENANCE.sdk;
