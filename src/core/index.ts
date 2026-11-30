@@ -184,8 +184,19 @@ export type { EvalContext, RollupEvalContext } from './computation/index.js';
 
 // Kernel middleware boot helpers
 export { attachStandardMiddleware, buildOntologyIndex } from './kernel/boot-middleware.js';
+export type { StandardMiddlewareOptions } from './kernel/boot-middleware.js';
 export { createLogicMiddleware } from './kernel/logic-middleware.js';
 export type { LogicMiddlewareConfig } from './kernel/logic-middleware.js';
+export {
+  AGENT_GRANT_TYPE,
+  createSecurityMiddleware,
+  loadAgentGrants,
+} from './kernel/security-middleware.js';
+export type {
+  Capability,
+  Permission,
+  SecurityMiddlewareConfig,
+} from './kernel/security-middleware.js';
 
 // TrellisKernel — generic graph kernel
 export { TrellisKernel } from './kernel/trellis-kernel.js';

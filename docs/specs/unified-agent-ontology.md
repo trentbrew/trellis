@@ -306,6 +306,47 @@ fields not in the schema: `provider`, `systemPrompt`, `tools: string[]`,
 `temperature`, `maxTokens`. The schema also lacks a `tools` relation to
 `core:Tool`. These should be added to align the ontology with the runtime type.
 
+#### `trellis:AgentGrant`; persisted capability grant
+
+```typescript
+const agentGrant: SchemaDefinition = {
+  '@id': 'trellis:AgentGrant',
+  '@type': 'trellis:Schema',
+  version: '1.0.0',
+  tier: 'system',
+  subClassOf: 'core:Thing',
+  label: 'Agent Grant',
+  icon: 'lucide:key-round',
+  fields: [
+    f('name', 'title', { required: true }),
+    f('description', 'rich_text'),
+    f('agent', 'relation', {
+      required: true,
+      relation: { targetSchema: 'core:Agent', cardinality: 'one' },
+    }),
+    f('resource', 'rich_text', { required: true }), // id, "type:<Type>", or "*"
+    f('permissions', 'multi_select', { required: true }),
+    f('enabled', 'checkbox', { defaultValue: true }),
+    f('expiresAt', 'date'),
+  ],
+};
+```
+
+`loadAgentGrants(store)` in `src/core/kernel/security-middleware.ts` reads
+these entities into the middleware's `agentId -> Capability[]` map, merging
+them with any static `capabilities` passed at construction. Disabled and
+expired grants are skipped. `admin` implies every mutation permission on the
+same resource. `read` is accepted in the loader but is not advertised in
+`schema.selectOptions`: the middleware only guards mutations, and query-layer
+read filtering needs its own design.
+
+Attach with `attachStandardMiddleware(kernel, { security: true })`, or
+`security: { mode: 'incremental' }` to constrain only agents that already have
+grants. Seed grants before enabling enforcement with
+`trellis agent grant add <agentId> --resource <...> --permissions <...>`
+(or `mode: 'incremental'`); with the default `enforce` mode, an agent with no
+grant cannot bootstrap its own grant.
+
 #### `core:Tool`; tool definition for agents
 
 ```typescript

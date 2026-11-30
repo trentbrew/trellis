@@ -95,6 +95,56 @@ describe('trellis agent CLI', () => {
     expect(body.prompt).toBe('hello world');
   });
 
+  it('grant add/list/remove round-trips', () => {
+    const add = run(
+      [
+        'agent',
+        'grant',
+        'add',
+        'agent:reader',
+        '--resource',
+        'type:Doc',
+        '--permissions',
+        'create,update',
+        '--json',
+      ],
+      root,
+    );
+    expect(add.status).toBe(0);
+    const created = JSON.parse(add.stdout.trim());
+    expect(created.id).toMatch(/^grant:/);
+
+    const list = run(['agent', 'grant', 'list', '--json'], root);
+    expect(list.status).toBe(0);
+    const grants = JSON.parse(list.stdout.trim());
+    expect(
+      grants.some(
+        (g: { id: string; agent: string; resource: string }) =>
+          g.id === created.id &&
+          g.agent === 'agent:reader' &&
+          g.resource === 'type:Doc',
+      ),
+    ).toBe(true);
+
+    const remove = run(['agent', 'grant', 'remove', created.id, '--yes'], root);
+    expect(remove.status).toBe(0);
+
+    const after = run(['agent', 'grant', 'list', '--json'], root);
+    expect(after.status).toBe(0);
+    expect(
+      JSON.parse(after.stdout.trim()).some((g: { id: string }) => g.id === created.id),
+    ).toBe(false);
+  });
+
+  it('grant add rejects unknown permissions', () => {
+    const r = run(
+      ['agent', 'grant', 'add', 'agent:reader', '--resource', '*', '--permissions', 'fly'],
+      root,
+    );
+    expect(r.status).not.toBe(0);
+    expect(r.stderr + r.stdout).toMatch(/Invalid permissions/);
+  });
+
   it('run with explicit agent id parses multi-word prompt via --dry-run', () => {
     const r = run(
       ['agent', 'run', 'agent:reader', 'list', 'active', 'projects', '--dry-run', '--json'],

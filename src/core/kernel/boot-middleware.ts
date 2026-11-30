@@ -6,6 +6,21 @@ import type { SchemaDefinition } from '../ontology/types.js';
 import type { TrellisKernel } from './trellis-kernel.js';
 import { createLogicMiddleware } from './logic-middleware.js';
 import { createSchemaMiddleware } from './schema-middleware.js';
+import {
+  createSecurityMiddleware,
+  type SecurityMiddlewareConfig,
+} from './security-middleware.js';
+
+/** Options for {@link attachStandardMiddleware}. */
+export interface StandardMiddlewareOptions {
+  /**
+   * Attach the capability security middleware. Opt-in: enabling it with
+   * `mode: 'enforce'` (the default) denies every agent that has no grant, so
+   * seed grants first (e.g. `trellis agent grant add`) or use
+   * `mode: 'incremental'`.
+   */
+  security?: boolean | Omit<SecurityMiddlewareConfig, 'getStore'>;
+}
 
 /** Index schemas by @id, short name, and label for entity-type lookup. */
 export function buildOntologyIndex(
@@ -30,9 +45,25 @@ export function buildOntologyIndex(
 }
 
 /** Register standard post-query enrichment and schema validation middleware. */
-export function attachStandardMiddleware(kernel: TrellisKernel): void {
+export function attachStandardMiddleware(
+  kernel: TrellisKernel,
+  options: StandardMiddlewareOptions = {},
+): void {
   kernel.removeMiddleware('logic-computation');
   kernel.removeMiddleware('schema-validation');
+  kernel.removeMiddleware('security');
+
+  // Security runs first so a denied write never reaches validation/enrichment.
+  if (options.security) {
+    const config =
+      typeof options.security === 'object' ? options.security : {};
+    kernel.addMiddleware(
+      createSecurityMiddleware({
+        getStore: () => kernel.getStore(),
+        ...config,
+      }),
+    );
+  }
 
   const getOntologies = () => buildOntologyIndex(kernel.listOntologies());
 

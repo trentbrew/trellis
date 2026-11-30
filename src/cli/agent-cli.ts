@@ -9,6 +9,8 @@ import {
 } from './errors.js';
 import { resolveRepoRoot } from './repo-path.js';
 import { TrellisKernel } from '../core/kernel/trellis-kernel.js';
+import type { EntityRecord } from '../core/kernel/trellis-kernel.js';
+import type { Atom } from '../core/store/eav-store.js';
 import { PROVENANCE } from '../core/persist/canonical-op.js';
 import { createKernelBackend } from '../core/persist/factory.js';
 import { attachStandardMiddleware } from '../core/kernel/boot-middleware.js';
@@ -80,6 +82,45 @@ async function openConfiguredHarness(
   }
 }
 
+
+async function openAgentKernel(repoPath: string): Promise<{
+  kernel: TrellisKernel;
+  close: () => void;
+}> {
+  const rootPath = resolveRepoRoot(repoPath);
+  const trellisDir = join(rootPath, '.trellis');
+  if (!existsSync(trellisDir)) {
+    throw new Error(
+      `No .trellis/ directory at ${rootPath}. Run \`trellis init\` first.`,
+    );
+  }
+
+  const backend = await createKernelBackend(join(trellisDir, 'kernel.db'));
+  const kernel = new TrellisKernel({
+    backend,
+    agentId: 'cli',
+    provenance: PROVENANCE.cli,
+  });
+  kernel.boot();
+  attachStandardMiddleware(kernel);
+  return { kernel, close: () => kernel.close() };
+}
+
+function grantFact(entity: EntityRecord, attribute: string): unknown {
+  const matches = entity.facts.filter((fact) => fact.a === attribute);
+  return matches[matches.length - 1]?.v;
+}
+
+const GRANT_PERMISSIONS = new Set([
+  'read',
+  'create',
+  'update',
+  'delete',
+  'link',
+  'unlink',
+  'admin',
+]);
+
 export function registerAgentCommands(program: Command): void {
   const agent = program
     .command('agent')
@@ -135,6 +176,157 @@ export function registerAgentCommands(program: Command): void {
           console.log(chalk.green(`Default reader agent ready: ${id}`));
         }
         close();
+      } catch (err) {
+        handleCliError(err);
+      }
+    });
+
+
+  const grant = agent
+    .command('grant')
+    .description('Manage persisted agent capability grants (trellis:AgentGrant)');
+
+  grant
+    .command('add')
+    .description('Grant an agent permissions on a resource')
+    .argument('<agentId>', 'Agent entity id, e.g. agent:reader')
+    .requiredOption('--resource <resource>', 'Entity id, "type:<EntityType>", or "*"')
+    .requiredOption(
+      '--permissions <list>',
+      'Comma-separated: read,create,update,delete,link,unlink,admin',
+    )
+    .option('--id <grantId>', 'Explicit grant id (default: generated)')
+    .option('--expires <iso>', 'Expiry date (ISO 8601)')
+    .option('--disabled', 'Create the grant disabled')
+    .option('-p, --path <path>', 'Repository path', '.')
+    .option('--json', 'Output the created grant as JSON')
+    .action(async (agentId: string, opts) => {
+      try {
+        const permissions = String(opts.permissions)
+          .split(',')
+          .map((value) => value.trim())
+          .filter(Boolean);
+        const invalid = permissions.filter((value) => !GRANT_PERMISSIONS.has(value));
+        if (permissions.length === 0 || invalid.length > 0) {
+          throw new Error(
+            `Invalid permissions${invalid.length ? `: ${invalid.join(', ')}` : ''}. ` +
+              `Use: ${[...GRANT_PERMISSIONS].join(', ')}`,
+          );
+        }
+
+        const grantId = opts.id ?? `grant:${crypto.randomUUID()}`;
+        const { kernel, close } = await openAgentKernel(opts.path);
+        try {
+          await kernel.createEntity(
+            grantId,
+            'AgentGrant',
+            {
+              name: `${agentId} -> ${opts.resource}`,
+              agent: agentId,
+              resource: opts.resource,
+              // multi_select facts hold arrays; Atom predates that shape.
+              permissions: permissions as unknown as Atom,
+              enabled: !opts.disabled,
+              ...(opts.expires ? { expiresAt: opts.expires } : {}),
+            },
+            undefined,
+            { agentId: 'cli' },
+          );
+          if (opts.json) {
+            console.log(JSON.stringify({ id: grantId, agentId, ...opts }, null, 2));
+          } else {
+            console.log(
+              chalk.green(
+                `Granted ${permissions.join(', ')} to ${agentId} on ${opts.resource} (${grantId})`,
+              ),
+            );
+          }
+        } finally {
+          close();
+        }
+      } catch (err) {
+        handleCliError(err);
+      }
+    });
+
+  grant
+    .command('list')
+    .description('List persisted agent grants')
+    .option('--agent <agentId>', 'Only grants for this agent')
+    .option('-p, --path <path>', 'Repository path', '.')
+    .option('--json', 'Output as JSON')
+    .action(async (opts) => {
+      try {
+        const { kernel, close } = await openAgentKernel(opts.path);
+        try {
+          const seen = new Set<string>();
+          const grants = [
+            ...kernel.listEntities('AgentGrant'),
+            ...kernel.listEntities('trellis:AgentGrant'),
+          ].filter((entity) => {
+            if (seen.has(entity.id)) return false;
+            seen.add(entity.id);
+            return !opts.agent || grantFact(entity, 'agent') === opts.agent;
+          });
+
+          const rows = grants.map((entity) => ({
+            id: entity.id,
+            agent: grantFact(entity, 'agent'),
+            resource: grantFact(entity, 'resource'),
+            permissions: grantFact(entity, 'permissions'),
+            enabled: grantFact(entity, 'enabled') !== false,
+            expiresAt: grantFact(entity, 'expiresAt') ?? null,
+          }));
+
+          if (opts.json) {
+            console.log(JSON.stringify(rows, null, 2));
+            return;
+          }
+          if (rows.length === 0) {
+            console.log(chalk.dim('No grants found.'));
+            return;
+          }
+          console.log(chalk.bold(`\nGrants (${rows.length})\n`));
+          for (const row of rows) {
+            const perms = Array.isArray(row.permissions)
+              ? row.permissions.join(',')
+              : String(row.permissions ?? '');
+            console.log(
+              `  ${chalk.cyan(String(row.id))}  ${row.agent ?? '?'}  ` +
+                `${row.resource ?? '?'}  ${perms}` +
+                (row.enabled ? '' : chalk.dim('  [disabled]')) +
+                (row.expiresAt ? chalk.dim(`  expires ${row.expiresAt}`) : ''),
+            );
+          }
+        } finally {
+          close();
+        }
+      } catch (err) {
+        handleCliError(err);
+      }
+    });
+
+  grant
+    .command('remove')
+    .description('Delete a persisted agent grant')
+    .argument('<grantId>', 'Grant entity id')
+    .option('--yes', 'Confirm deletion')
+    .option('-p, --path <path>', 'Repository path', '.')
+    .action(async (grantId: string, opts) => {
+      try {
+        if (!opts.yes) {
+          throw new Error('Refusing to delete a grant without --yes.');
+        }
+        const { kernel, close } = await openAgentKernel(opts.path);
+        try {
+          if (!kernel.getEntity(grantId)) {
+            throw new Error(`Grant not found: ${grantId}`);
+          }
+          await kernel.deleteEntity(grantId, { agentId: 'cli' });
+          console.log(chalk.green(`Deleted ${grantId}`));
+        } finally {
+          close();
+        }
       } catch (err) {
         handleCliError(err);
       }

@@ -491,6 +491,44 @@ const agent: SchemaDefinition = {
 };
 
 /**
+ * trellis:AgentGrant — Persistent capability grant for an agent.
+ *
+ * Mirrors the security middleware's `Capability` shape so grants survive a
+ * restart instead of living only in the in-memory `Map` passed to
+ * `createSecurityMiddleware`. `resource` is an entity id, `type:<EntityType>`,
+ * or `*`; `permissions` is the set of operations granted on that resource.
+ */
+const agentGrant: SchemaDefinition = {
+  '@id': 'trellis:AgentGrant',
+  '@type': 'trellis:Schema',
+  version: VERSION,
+  tier: 'system',
+  subClassOf: 'core:Thing',
+  label: 'Agent Grant',
+  icon: 'lucide:key-round',
+  fields: [
+    f('name', 'title', { required: true }),
+    f('description', 'rich_text'),
+    f('agent', 'relation', {
+      required: true,
+      relation: { targetSchema: 'core:Agent', cardinality: 'one' },
+    }),
+    f('resource', 'rich_text', {
+      required: true,
+      description: 'Entity id, "type:<EntityType>", or "*" for everything',
+    }),
+    f('permissions', 'multi_select', {
+      required: true,
+      selectOptions: ['create', 'update', 'delete', 'link', 'unlink', 'admin'],
+      description:
+        'Mutation permissions. `read` is reserved until query-layer enforcement lands.',
+    }),
+    f('enabled', 'checkbox', { defaultValue: true }),
+    f('expiresAt', 'date'),
+  ],
+};
+
+/**
  * core:Tool — Tool definition for agents.
  */
 const tool: SchemaDefinition = {
@@ -882,6 +920,7 @@ export const CORE_ONTOLOGY: SchemaDefinition[] = [
   workflowEdge,
   workflowGate,
   agent,
+  agentGrant,
   tool,
   agentRun,
   decisionTrace,
