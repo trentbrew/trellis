@@ -823,9 +823,15 @@ for (const event of scanEvents) {
       meta.worktreePath ??
       laneWorktreeMod.defaultWorktreePath(this.trellisDir(), meta.id);
     const branch = laneWorktreeMod.laneGitBranch(meta.id);
+    // For the integration branch, git's ref is `git.branch` when configured,
+    // else the checked-out HEAD, which is what promote merges into. A local git
+    // branch that merely shares `defaultBranch`'s name can be far behind, and
+    // `checkout` onto it fails in a dirty clone.
     const baseRef = laneWorktreeMod.resolveBaseRef(
       this.config.rootPath,
-      meta.baseBranch,
+      meta.baseBranch === this.config.defaultBranch
+        ? (this.config.git?.branch ?? 'HEAD')
+        : meta.baseBranch,
     );
 
     laneWorktreeMod.provisionWorktree({
@@ -1862,6 +1868,28 @@ for (const event of scanEvents) {
   }
 
   /**
+   * Head of the integration branch for forking and promoting lanes.
+   *
+   * The journal is linear and a branch head only moves while that branch is
+   * current, so the recorded `defaultBranch` head goes stale during work on any
+   * other branch although integration state includes that work. Take whichever
+   * is later in the journal: the recorded head, or the newest advance of any
+   * branch. Positional, so late-synced older advances never rewind it.
+   */
+  private resolveIntegrationHead(ops: VcsOp[]): string | undefined {
+    const recorded = branchMod.getBranchHeadOpHash(
+      this._ctx(),
+      this.config.defaultBranch,
+    );
+    const latest = ops.findLast(
+      (op) => op.kind === 'vcs:branchAdvance' && op.vcs?.targetOpHash,
+    )?.vcs?.targetOpHash;
+    if (!recorded || !latest) return recorded ?? latest;
+    const position = (hash: string) => ops.findIndex((op) => op.hash === hash);
+    return position(latest) > position(recorded) ? latest : recorded;
+  }
+
+  /**
    * Fork a new agent lane from the current integration branch head.
    * Writes `vcs:laneCreate` to the integration journal only.
    */
@@ -1881,9 +1909,13 @@ for (const event of scanEvents) {
       );
     }
 
-    const baseBranch = opts?.fromBranch ?? this.currentBranch;
+    // The integration branch, never currentBranch: `issue start` moves that to
+    // an issue branch which can outlive the issue (TRL-81).
+    const baseBranch = opts?.fromBranch ?? this.config.defaultBranch;
     const baseOpHash =
-      branchMod.getBranchHeadOpHash(this._ctx(), baseBranch) ??
+      (baseBranch === this.config.defaultBranch
+        ? this.resolveIntegrationHead(this.opLog.readAll())
+        : branchMod.getBranchHeadOpHash(this._ctx(), baseBranch)) ??
       this.opLog.getLastOp()?.hash;
     if (!baseOpHash) {
       throw new Error(
@@ -2164,6 +2196,20 @@ for (const event of scanEvents) {
     });
     await this.applyOp(op, { allowIntegrationWrite: true });
   }
+  private resolvePromoteHead(
+    ops: VcsOp[],
+    targetBranch: string,
+  ): string | undefined {
+    if (targetBranch === this.config.defaultBranch) {
+      const head = this.resolveIntegrationHead(ops);
+      if (head) return head;
+    }
+    return (
+      lanePromoteMod.resolveBranchHeadFromOps(ops, targetBranch) ??
+      branchMod.getBranchHeadOpHash(this._ctx(), targetBranch)
+    );
+  }
+
   async promoteLane(
     laneId: string,
     opts?: {
@@ -2214,9 +2260,7 @@ for (const event of scanEvents) {
 
     const targetBranch = opts?.toBranch ?? meta.targetBranch;
     const integrationOps = this.opLog.readAll();
-    const snapshotHead =
-      lanePromoteMod.resolveBranchHeadFromOps(integrationOps, targetBranch) ??
-      branchMod.getBranchHeadOpHash(this._ctx(), targetBranch);
+    const snapshotHead = this.resolvePromoteHead(integrationOps, targetBranch);
     if (!snapshotHead) {
       throw new Error(`No head on branch '${targetBranch}' to promote onto`);
     }
@@ -2265,9 +2309,10 @@ for (const event of scanEvents) {
       });
       await this.applyOp(startOp, { skipBranchAdvance: true });
 
-      const currentHead =
-        lanePromoteMod.resolveBranchHeadFromOps(this.opLog.readAll(), targetBranch) ??
-        branchMod.getBranchHeadOpHash(this._ctx(), targetBranch);
+      const currentHead = this.resolvePromoteHead(
+        this.opLog.readAll(),
+        targetBranch,
+      );
       if (currentHead !== snapshotHead) {
         meta.status = 'active';
         meta.updatedAt = new Date().toISOString();
@@ -2308,7 +2353,7 @@ for (const event of scanEvents) {
       }
 
       if (lastReplayedHash) {
-        await this.appendBranchAdvance(lastReplayedHash);
+        await this.appendBranchAdvance(lastReplayedHash, targetBranch);
       }
 
       const completeOp = await createVcsOp('vcs:lanePromoteComplete', {
@@ -2837,6 +2882,13 @@ for (const event of scanEvents) {
 
     const result = await issueMod.closeIssue(this._ctx(), id, opts);
     if (result.op) {
+      // `issue start` moved currentBranch here; a closed issue's branch must
+      // not stay current (TRL-81).
+      if (
+        issueMod.getIssue(this._ctx(), id)?.branchName === this.currentBranch
+      ) {
+        this.switchBranch(this.config.defaultBranch);
+      }
       await this.flushAutoCheckpoint();
 
       // Clean up worktree for the issue's lane if it wasn't promoted
@@ -3583,12 +3635,15 @@ for (const event of scanEvents) {
     }
   }
 
-  private async appendBranchAdvance(targetOpHash: string): Promise<void> {
+  private async appendBranchAdvance(
+    targetOpHash: string,
+    branchName: string = this.currentBranch,
+  ): Promise<void> {
     const advanceOp = await createVcsOp('vcs:branchAdvance', {
       agentId: this.agentId,
       previousHash: this.opLog.getLastOp()?.hash,
       vcs: {
-        branchName: this.currentBranch,
+        branchName,
         targetOpHash,
       },
     });

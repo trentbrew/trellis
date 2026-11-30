@@ -230,7 +230,7 @@ export function registerLaneCommands(program: Command): void {
       'Open a fresh domain lane and enter it (leave current lane if any; no issue required)',
     )
     .option('--name <slug>', 'Domain label for the new lane (e.g. tql-docs)')
-    .option('--from <branch>', 'Base branch (default: current)')
+    .option('--from <branch>', 'Base branch (default: integration branch)')
     .option('--session <id>', 'Bind to agent session')
     .option('-p, --path <path>', 'Repository path', '.')
     .action(async (opts, command) => {
@@ -272,7 +272,7 @@ export function registerLaneCommands(program: Command): void {
   laneCmd
     .command('create')
     .description('Create a lane forked from the integration branch head')
-    .option('--from <branch>', 'Base branch (default: current)')
+    .option('--from <branch>', 'Base branch (default: integration branch)')
     .option('--to <branch>', 'Promotion target branch')
     .option('--issue <id>', 'Link to issue id')
     .option('--session <id>', 'Bind to agent session (Cursor conversation id)')
