@@ -3,6 +3,7 @@ import { dirname, resolve } from 'path';
 import { fileURLToPath } from 'url';
 import chalk from 'chalk';
 import { TrellisVcsEngine } from '../engine.js';
+import { formatVersion, readBuildInfo } from './build-info.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
 
@@ -19,7 +20,9 @@ export function cliVersion(): string {
         name?: string;
         version?: string;
       };
-      if (pkg.name === 'trellis' && typeof pkg.version === 'string') return pkg.version;
+      if (pkg.name === 'trellis' && typeof pkg.version === 'string') {
+        return formatVersion(pkg.version, readBuildInfo());
+      }
     } catch {
       /* no package.json here */
     }
