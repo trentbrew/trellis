@@ -824,9 +824,15 @@ for (const event of scanEvents) {
       meta.worktreePath ??
       laneWorktreeMod.defaultWorktreePath(this.trellisDir(), meta.id);
     const branch = laneWorktreeMod.laneGitBranch(meta.id);
+    // For the integration branch, git's ref is `git.branch` when configured,
+    // else the checked-out HEAD, which is what promote merges into. A local git
+    // branch that merely shares `defaultBranch`'s name can be far behind, and
+    // `checkout` onto it fails in a dirty clone.
     const baseRef = laneWorktreeMod.resolveBaseRef(
       this.config.rootPath,
-      meta.baseBranch,
+      meta.baseBranch === this.config.defaultBranch
+        ? (this.config.git?.branch ?? 'HEAD')
+        : meta.baseBranch,
     );
 
     laneWorktreeMod.provisionWorktree({
