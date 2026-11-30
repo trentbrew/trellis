@@ -201,6 +201,11 @@ export function mergeLaneWorktree(
   }
 }
 
+/** The checked-out branch name, or `HEAD` when detached. */
+export function currentGitRef(rootPath: string): string {
+  return git(rootPath, 'rev-parse --abbrev-ref HEAD');
+}
+
 /** Resolve the current HEAD commit of a worktree/repo. */
 export function revParseHead(rootPath: string): string {
   return git(rootPath, 'rev-parse HEAD');

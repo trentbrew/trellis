@@ -15,7 +15,13 @@ import type { VcsOp } from '../vcs/types.js';
 
 export interface GitSyncOptions {
   rootPath: string;
+  /**
+   * Branch that must be checked out for the sync to commit. Omit to commit on
+   * whichever branch is checked out. Sync never switches branches.
+   */
   branch?: string;
+  /** When set, push only if this is the checked-out branch. */
+  pushBranch?: string;
   remote?: string;
   authorName?: string;
   authorEmail?: string;
@@ -40,6 +46,12 @@ export interface GitSyncResult {
   pushed: boolean;
   /** Number of files staged from the working tree. */
   filesMaterialized: number;
+  /** The checked-out branch the sync ran on. */
+  branch?: string;
+  /** Why nothing was staged or committed, when the sync declined to run. */
+  skipped?: string;
+  /** Why a requested push was not attempted. */
+  pushSkipped?: string;
 }
 
 export interface PromoteCommitMessageParams {
@@ -171,8 +183,24 @@ function ensureGitUser(rootPath: string, name: string, email: string): void {
   }
 }
 
+/** The checked-out branch (also when unborn); undefined on a detached HEAD. */
+function checkedOutBranch(rootPath: string): string | undefined {
+  try {
+    return gitArgv(rootPath, ['symbolic-ref', '--quiet', '--short', 'HEAD']);
+  } catch {
+    return undefined;
+  }
+}
+
 /**
- * Commit the actual working tree to `branch`, and optionally push to `remote`.
+ * Commit the actual working tree to the checked-out branch, and optionally push
+ * it to `remote`.
+ *
+ * The checkout is shared with other agents and the human, so this never runs
+ * `git checkout` (ADR 0038 ref guard): switching would swap the files under
+ * them, and would put the commit on a branch other than the one holding the
+ * work. When the checkout is not where the caller requires, it declines and
+ * says why in `skipped`.
  *
  * The working tree is the source of truth (ADR 0038): no op-log state is
  * materialized over disk. `filesMaterialized` reports the number of files
@@ -185,21 +213,34 @@ export function syncIntegrationToGit(
     return { committed: false, pushed: false, filesMaterialized: 0 };
   }
 
-  const branch = opts.branch ?? 'main';
+  const branch = checkedOutBranch(opts.rootPath);
+  if (!branch || (opts.branch && opts.branch !== branch)) {
+    return {
+      committed: false,
+      pushed: false,
+      filesMaterialized: 0,
+      branch,
+      skipped: !branch
+        ? 'HEAD is detached; check out a branch before syncing'
+        : `'${branch}' is checked out, but git sync commits to '${opts.branch}'; sync does not switch branches`,
+    };
+  }
+
   const authorName = opts.authorName ?? 'TrellisVCS';
   const authorEmail = opts.authorEmail ?? 'trellis@local.dev';
 
   ensureGitUser(opts.rootPath, authorName, authorEmail);
 
-  try {
-    git(opts.rootPath, `checkout ${branch}`);
-  } catch {
-    try {
-      git(opts.rootPath, `checkout -B ${branch}`);
-    } catch {
-      // best-effort — repo may use master or detached HEAD
+  const push = (): { pushed: boolean; pushSkipped?: string } => {
+    if (!opts.push || !opts.remote) return { pushed: false };
+    if (opts.pushBranch && opts.pushBranch !== branch) {
+      return {
+        pushed: false,
+        pushSkipped: `'${branch}' is checked out; only '${opts.pushBranch}' is pushed automatically`,
+      };
     }
-  }
+    return { pushed: tryPush(opts.rootPath, opts.remote, branch) };
+  };
 
   let scopedPaths: string[] | undefined;
   let stagedCount: number;
@@ -215,14 +256,11 @@ export function syncIntegrationToGit(
   }
 
   if (opts.skipIfClean !== false && stagedCount === 0) {
-    let pushed = false;
-    if (opts.push && opts.remote) {
-      pushed = tryPush(opts.rootPath, opts.remote, branch);
-    }
     return {
       committed: false,
-      pushed,
+      ...push(),
       filesMaterialized: stagedCount,
+      branch,
     };
   }
 
@@ -246,16 +284,12 @@ export function syncIntegrationToGit(
   }
   const commitHash = git(opts.rootPath, 'rev-parse HEAD');
 
-  let pushed = false;
-  if (opts.push && opts.remote) {
-    pushed = tryPush(opts.rootPath, opts.remote, branch);
-  }
-
   return {
     committed: true,
     commitHash,
-    pushed,
+    ...push(),
     filesMaterialized: stagedCount,
+    branch,
   };
 }
 

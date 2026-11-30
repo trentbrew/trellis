@@ -209,7 +209,7 @@ export function buildLanesSnapshot(
   return {
     at: new Date().toISOString(),
     rootPath,
-    integrationBranch: engine.getCurrentBranch?.() ?? 'main',
+    integrationBranch: engine.getIntegrationBranch(),
     activeLaneId,
     port: extras.port,
     viewers: extras.viewers ?? 0,

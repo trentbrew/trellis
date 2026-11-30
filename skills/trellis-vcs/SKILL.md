@@ -145,7 +145,7 @@ trellis lane create [--from main] [--issue TRL-N] [--session <id>]
 trellis lane enter <lane-id>          # materializes lane blobs → worktree when bound
 trellis lane status [id]              # shows worktree path when provisioned
 trellis lane promote <lane-id> [--dry-run] [--explain]   # auto git commit when git.syncOnPromote
-trellis git sync [--push]             # manual mirror integration → main
+trellis git sync [--push]             # commit the tree on the checked-out branch
 trellis lane drop <lane-id>           # removes worktree when bound
 trellis lane watch [--port 3939]      # live SSE dashboard (demos / multi-tab sanity)
 
@@ -162,8 +162,10 @@ When `worktreeBind` is on, **edit files under the lane worktree**
 the file watcher to that path. **Git is a downstream mirror**: never
 `git stash/checkout/merge`; Trellis owns semantics.
 
-**Git adapter:** successful `lane promote` runs `git sync` on `main` with a
-commit message derived from the op log + issue title. Agents must not commit
+**Git adapter:** successful `lane promote` runs `git sync` on the checked-out
+branch with a commit message derived from the op log + issue title. Sync never
+switches branches: if `git.branch` is configured and not checked out, it commits
+nothing and says so. `--push` only pushes the integration branch. Agents must not commit
 manually.
 
 Promote before `trellis issue close` if the lane has unpromoted ops; **or** let

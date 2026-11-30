@@ -658,6 +658,10 @@ export function registerLaneCommands(program: Command): void {
             console.log(
               `  ${chalk.dim('Git:')}      committed ${result.gitSync.commitHash?.slice(0, 12) ?? ''}`,
             );
+          } else if (result.gitSync?.skipped) {
+            console.log(
+              chalk.yellow(`  Git:      not committed: ${result.gitSync.skipped}`),
+            );
           } else if (result.gitSync && !result.gitSync.committed) {
             console.log(chalk.dim('  Git:      working tree already matches integration'));
           }

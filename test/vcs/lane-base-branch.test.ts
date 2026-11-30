@@ -15,6 +15,8 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
 import { TrellisVcsEngine } from '../../src/engine.js';
+import { buildCausalGraphSnapshot } from '../../src/ui/causal-graph-snapshot.js';
+import { buildLanesSnapshot } from '../../src/ui/lanes-snapshot.js';
 
 const TEST_ROOT = join(tmpdir(), `trellis-lane-base-branch-${process.pid}-${Date.now().toString(36)}`);
 
@@ -125,6 +127,23 @@ describe('lane base — integration branch, not stale currentBranch', () => {
       .slice(0, complete)
       .findLast((op) => op.kind === 'vcs:branchAdvance');
     expect(advance?.vcs?.branchName).toBe('main');
+  });
+
+  test('reported integration head matches the one lanes fork from', async () => {
+    await parkOnIssueBranch();
+    await engine.createStoreEntity('thing:later', 'Thing', { name: 'later' });
+    const lane = await engine.createLane();
+    const forkedAt = position(lane.baseOpHash);
+
+    expect(position(engine.getBranchHeadOpHash('main')!)).toBeGreaterThanOrEqual(forkedAt);
+    expect(position(engine.summarizeLane(lane.id).integrationHead!)).toBeGreaterThanOrEqual(forkedAt);
+  });
+
+  test('dashboards report the integration branch, not currentBranch', async () => {
+    await parkOnIssueBranch();
+
+    expect(buildLanesSnapshot(engine, TEST_ROOT).integrationBranch).toBe('main');
+    expect(buildCausalGraphSnapshot(engine).integrationBranch).toBe('main');
   });
 
   test('an explicit fromBranch is still honored', async () => {

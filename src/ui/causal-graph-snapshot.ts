@@ -276,7 +276,7 @@ export function buildCausalGraphSnapshot(engine: TrellisVcsEngine): CausalGraphS
     engine.open();
   }
 
-  const integrationBranch = engine.getCurrentBranch?.() ?? 'main';
+  const integrationBranch = engine.getIntegrationBranch();
   return buildCausalGraphFromInputs({
     integrationBranch,
     lanes,

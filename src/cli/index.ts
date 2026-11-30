@@ -1226,7 +1226,9 @@ const gitCmd = program
 
 gitCmd
   .command('sync')
-  .description('Mirror Trellis integration state to the primary git branch')
+  .description(
+    'Commit the working tree on the checked-out branch (never switches branches)',
+  )
   .option('-p, --path <path>', 'Repository path', '.')
   .option('--push', 'Push to configured remote after commit')
   .option('-m, --message <msg>', 'Commit message override')
@@ -1244,6 +1246,11 @@ gitCmd
       force: true,
     });
 
+    if (result.skipped) {
+      console.error(chalk.yellow(`⚠ Git sync skipped: ${result.skipped}`));
+      process.exit(1);
+    }
+
     if (result.committed) {
       console.log(
         chalk.green(
@@ -1258,6 +1265,9 @@ gitCmd
       if (result.pushed) {
         console.log(chalk.green('✓ Pushed to remote'));
       }
+    }
+    if (result.pushSkipped) {
+      console.log(chalk.yellow(`⚠ Not pushed: ${result.pushSkipped}`));
     }
   });
 
@@ -1550,6 +1560,8 @@ program
                 `✓ Committed to git: ${sync.commitHash?.slice(0, 12) ?? ''}`,
               ),
             );
+          } else if (sync.skipped) {
+            console.log(chalk.yellow(`⚠ Not committed: ${sync.skipped}`));
           } else {
             console.log(
               chalk.dim('Git working tree already matches integration.'),
@@ -2917,6 +2929,10 @@ issueCmd
       }
       if (result.gitSync?.pushed) {
         console.log(chalk.dim('  Pushed to remote'));
+      }
+      const notPushed = result.gitSync?.skipped ?? result.gitSync?.pushSkipped;
+      if (notPushed) {
+        console.log(chalk.yellow(`  Not pushed: ${notPushed}`));
       }
     } catch (err: any) {
       console.error(chalk.red(err.message));

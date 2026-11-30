@@ -1244,8 +1244,15 @@ for (const event of scanEvents) {
     return this.currentBranch;
   }
 
+  /** The branch lanes fork from and promote to; not the current branch. */
+  getIntegrationBranch(): string {
+    return this.config.defaultBranch;
+  }
+
   /**
-   * Integration branch head op hash from the materialized store (ADR 0004).
+   * Branch head op hash (ADR 0004). The integration branch resolves as lanes
+   * see it (see {@link resolveIntegrationHead}), not just its last recorded
+   * advance.
    * Pass `principal` to resolve a single writer's per-principal ref zone
    * (ADR 0022 §4) — two writers on the same personal branch keep separate heads.
    */
@@ -1253,6 +1260,9 @@ for (const event of scanEvents) {
     branchName: string = this.currentBranch,
     principal?: string,
   ): string | undefined {
+    if (branchName === this.config.defaultBranch && !principal) {
+      return this.resolveIntegrationHead(this.opLog.readAll());
+    }
     return branchMod.getBranchHeadOpHash(this._ctx(), branchName, principal);
   }
 
@@ -1669,7 +1679,8 @@ for (const event of scanEvents) {
   }
 
   /**
-   * Commit the actual working tree to the default git branch (ADR 0038).
+   * Commit the actual working tree to the checked-out git branch (ADR 0038).
+   * A configured `git.branch` must be checked out, else nothing is committed.
    *
    * Git is the sole authority over file bytes. The working tree is staged and
    * committed as-is — the op-log is never consulted for file content and no
@@ -1697,7 +1708,7 @@ for (const event of scanEvents) {
       return { committed: false, pushed: false, filesMaterialized: 0 };
     }
 
-    const branch =
+    const integrationBranch =
       this.config.git?.branch ?? this.config.defaultBranch ?? 'main';
 
     let message = opts?.message;
@@ -1714,19 +1725,20 @@ for (const event of scanEvents) {
         issueTitle,
       });
     }
-    message ??= `trellis: sync integration @ ${branch}`;
+    message ??= `trellis: sync integration @ ${integrationBranch}`;
 
     const sync = syncIntegrationToGit({
       rootPath: this.config.rootPath,
-      branch,
+      branch: this.config.git?.branch,
+      pushBranch: integrationBranch,
       remote: this.config.git?.remote ?? 'origin',
       message,
       push: opts?.push,
       paths: opts?.paths,
     });
 
-    if (sync.committed && sync.commitHash) {
-      await this.recordGitSyncAnnotation(sync.commitHash, branch);
+    if (sync.committed && sync.commitHash && sync.branch) {
+      await this.recordGitSyncAnnotation(sync.commitHash, sync.branch);
     }
 
     return sync;
@@ -1790,9 +1802,6 @@ for (const event of scanEvents) {
       });
     }
 
-    const targetBranch =
-      this.config.git?.branch ?? this.config.defaultBranch ?? 'main';
-
     if (worktreePath && laneWorktreeMod.isGitRepo(rootPath)) {
       laneWorktreeMod.commitWorktree(worktreePath, message);
       const laneBranch = laneWorktreeMod.laneGitBranch(opts.lane.id);
@@ -1808,7 +1817,7 @@ for (const event of scanEvents) {
       if (merged === 'merged') {
         await this.recordGitSyncAnnotation(
           laneWorktreeMod.revParseHead(rootPath),
-          targetBranch,
+          laneWorktreeMod.currentGitRef(rootPath),
         );
       }
     }
@@ -1913,10 +1922,7 @@ for (const event of scanEvents) {
     // an issue branch which can outlive the issue (TRL-81).
     const baseBranch = opts?.fromBranch ?? this.config.defaultBranch;
     const baseOpHash =
-      (baseBranch === this.config.defaultBranch
-        ? this.resolveIntegrationHead(this.opLog.readAll())
-        : branchMod.getBranchHeadOpHash(this._ctx(), baseBranch)) ??
-      this.opLog.getLastOp()?.hash;
+      this.getBranchHeadOpHash(baseBranch) ?? this.opLog.getLastOp()?.hash;
     if (!baseOpHash) {
       throw new Error(
         `No integration head on branch '${baseBranch}' to fork lane from`,
