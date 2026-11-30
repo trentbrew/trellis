@@ -41,12 +41,16 @@ This is an **interactive lifecycle protocol**, not `trellis workflow run`. Use t
 
 ## Verify and finish
 
+- Before checking, review the edge cases the change touches: empty or missing input, a second session or pane, existing user state it could overwrite, other repos or scopes, a fresh machine.
+  - **In scope and testable:** add it as a criterion with a real test, `trellis issue ac <ID> "<case>" --test "<command>"`, and make it pass.
+  - **Out of scope or not testable now:** do not add it to this issue. An unverifiable criterion blocks the close and invites gaming the gate. List it in your close report as a follow-up, and create it with `trellis issue create -t "<case>" --parent <ID>` only when the user asks.
 - Run `trellis issue check <ID>` to execute its acceptance criteria. Fix failures.
 - Mark criteria passed with `trellis issue ac-pass <ID> <n>` only after verifying them. Never game the criteria gate.
 - Review the lane with `trellis lane diff <LANE_ID>`. When the work is ready, `trellis lane promote <LANE_ID>` (if using lanes).
 - Close with `trellis issue close <ID> --confirm` when criteria pass. A confirmed close may auto-promote the bound lane.
 - Run `trellis presence clear` when the session ends if presence is not managed by a harness heartbeat.
 - Finish with `turtle-status` or `trellis status`; confirm there is no stale lane or presence.
+- When you write a handoff, give every open item its issue id or mark it `no issue yet`, so a known gap never exists only as prose.
 
 ## Prefix rules
 
