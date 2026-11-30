@@ -75,10 +75,44 @@ function isStaleLane(lane: LaneMeta): boolean {
   return ageMs > 24 * 60 * 60 * 1000;
 }
 
+/**
+ * Agent contract for `trellis lane list --json` (TRL-79): every field a lane
+ * ownership view needs, with absent optional fields as `null` so the shape is
+ * stable. Consumers (turtle-graphd's work source) read lanes only through this.
+ */
+export function laneListJson(
+  engine: Pick<TrellisVcsEngine, 'getActiveLaneId' | 'getLaneOpCount'>,
+  lanes: LaneMeta[],
+) {
+  const activeLaneId = engine.getActiveLaneId() ?? null;
+  return {
+    activeLaneId,
+    lanes: lanes.map((l) => ({
+      id: l.id,
+      status: l.status,
+      issueId: l.issueId ?? null,
+      sessionId: l.sessionId ?? null,
+      agentId: l.agentId ?? null,
+      name: l.name ?? null,
+      baseBranch: l.baseBranch ?? null,
+      targetBranch: l.targetBranch ?? null,
+      worktreePath: l.worktreePath ?? null,
+      parentLaneId: l.parentLaneId ?? null,
+      forkKind: l.forkKind ?? null,
+      leaseExpiresAt: l.leaseExpiresAt ?? null,
+      createdAt: l.createdAt,
+      updatedAt: l.updatedAt ?? l.createdAt,
+      opCount: engine.getLaneOpCount(l.id),
+      active: activeLaneId === l.id,
+    })),
+  };
+}
+
 async function listLanesAction(
   opts: {
     active?: boolean;
     stale?: boolean;
+    json?: boolean;
     path: string;
   },
   command?: { parent?: { opts: () => { path?: string } } },
@@ -86,12 +120,28 @@ async function listLanesAction(
   const rootPath = resolveLaneRepoPath(opts, command);
   const engine = await openEngine(rootPath);
 
+  // Commander duplicate options: `--active`/`--stale`/`--json` given to
+  // `lane list` can land on the parent `lane` command instead (as `-p` does).
+  const parentOpts = (command?.parent?.opts() ?? {}) as {
+    active?: boolean;
+    stale?: boolean;
+    json?: boolean;
+  };
+  const active = opts.active || parentOpts.active;
+  const stale = opts.stale || parentOpts.stale;
+  const json = opts.json || parentOpts.json;
+
   let lanes = engine.listLanes();
-  if (opts.active) {
+  if (active) {
     lanes = lanes.filter((l) => l.status === 'active');
   }
-  if (opts.stale) {
+  if (stale) {
     lanes = lanes.filter((l) => isStaleLane(l));
+  }
+
+  if (json) {
+    console.log(JSON.stringify(laneListJson(engine, lanes), null, 2));
+    return;
   }
 
   if (lanes.length === 0) {
@@ -324,6 +374,7 @@ export function registerLaneCommands(program: Command): void {
     .description('List agent lanes')
     .option('--active', 'Show only active lanes')
     .option('--stale', 'Show only stale active lanes (lease expired or >24h)')
+    .option('--json', 'Emit machine-readable JSON (no color)')
     .option('-p, --path <path>', 'Repository path', '.')
     .action(listLanesAction);
 
@@ -332,6 +383,7 @@ export function registerLaneCommands(program: Command): void {
     .description('List agent lanes')
     .option('--active', 'Show only active lanes')
     .option('--stale', 'Show only stale active lanes (lease expired or >24h)')
+    .option('--json', 'Emit machine-readable JSON (no color)')
     .option('-p, --path <path>', 'Repository path', '.')
     .action(listLanesAction);
 
