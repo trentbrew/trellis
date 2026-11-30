@@ -3270,8 +3270,17 @@ for (const event of scanEvents) {
   // -------------------------------------------------------------------------
 
   private _ctx(): EngineContext {
+    const engine = this;
     return {
-      store: this.store,
+      // Live, not captured (TRL-73). Inside a lane, an integration write
+      // (issueCreate, criterionAdd, ...) replaces `this.store` with a freshly
+      // materialized one. A module function that holds one ctx across several
+      // ops, like createIssue looping addCriterion, would otherwise keep
+      // reading the store from before its own writes. Every criterion then
+      // counted zero existing criteria and minted the same `ac-1` id.
+      get store() {
+        return engine.store;
+      },
       agentId: this.agentId,
       provenance: this.provenance,
       signingMaterial: this.signingMaterial,

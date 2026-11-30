@@ -252,12 +252,18 @@ function getCriteriaForIssue(
   opts?: { includeRetracted?: boolean },
 ): CriterionInfo[] {
   const eid = issueEntityId(issueId);
-  const ceids =
-    criterionCeids ??
-    ctx.store
-      .getLinksByAttribute('criterionOf')
-      .filter((l) => l.e2 === eid)
-      .map((l) => l.e1);
+  // One criterion per entity, even when its `criterionOf` link is stored more
+  // than once. The store keeps duplicate links, and before TRL-73 a lane-mode
+  // create wrote N criteria onto one id, so such issues showed N copies.
+  const ceids = [
+    ...new Set(
+      criterionCeids ??
+        ctx.store
+          .getLinksByAttribute('criterionOf')
+          .filter((l) => l.e2 === eid)
+          .map((l) => l.e1),
+    ),
+  ];
 
   const all = ceids.map((ceid) => {
     const facts = ctx.store.getFactsByEntity(ceid);
@@ -835,6 +841,28 @@ export async function unblockIssue(
 }
 
 /**
+ * Mint the next criterion id: one past the highest `ac-<n>` in use.
+ *
+ * `count + 1` is only safe while the ids are exactly ac-1..ac-count. Issues
+ * corrupted before TRL-73 break that: N criteria collapsed onto ac-1, so a
+ * later add minted ac-(N+1) and left the ids in between unused. Once those
+ * duplicates are counted as one entity, `count + 1` can land on an id that is
+ * already in use. Every minted id ends in `:ac-<n>`, so one past the highest
+ * parsed index (or past the count, whichever is larger) is never taken.
+ */
+function nextCriterionId(
+  issueId: string,
+  existing: Pick<CriterionInfo, 'id'>[],
+): string {
+  let max = existing.length;
+  for (const c of existing) {
+    const m = /:ac-(\d+)$/.exec(c.id);
+    if (m) max = Math.max(max, Number(m[1]));
+  }
+  return criterionEntityId(issueId, max + 1);
+}
+
+/**
  * Add an acceptance criterion to an issue.
  */
 export async function addCriterion(
@@ -850,8 +878,7 @@ export async function addCriterion(
   const existing = getCriteriaForIssue(ctx, issueId, undefined, {
     includeRetracted: true,
   });
-  const index = existing.length + 1;
-  const cid = criterionEntityId(issueId, index);
+  const cid = nextCriterionId(issueId, existing);
 
   const op = await createVcsOp('vcs:criterionAdd', {
     agentId: ctx.agentId,
