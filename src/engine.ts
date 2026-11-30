@@ -1861,6 +1861,40 @@ for (const event of scanEvents) {
     };
   }
 
+  private isClosedIssueBranch(branchName: string): boolean {
+    return this.store
+      .getLinksByAttribute('trackedOn')
+      .some(
+        (link) =>
+          link.e2 === `branch:${branchName}` &&
+          this.store
+            .getFactsByEntity(link.e1)
+            .findLast((fact) => fact.a === 'status')?.v === 'closed',
+      );
+  }
+
+  /**
+   * If `branchName` is current, switch back to the branch it was created from,
+   * or to the integration branch when that one is gone or is itself a closed
+   * issue's branch.
+   */
+  private leaveClosingIssueBranch(branchName: string | undefined): void {
+    if (!branchName || branchName !== this.currentBranch) return;
+
+    const previous = this.opLog
+      .readAll()
+      .findLast(
+        (op) =>
+          op.kind === 'vcs:branchCreate' && op.vcs?.branchName === branchName,
+      )?.vcs?.baseBranch;
+    const existing = new Set(this.listBranches().map((b) => b.name));
+    const target = [previous, this.config.defaultBranch].find(
+      (name): name is string =>
+        !!name && existing.has(name) && !this.isClosedIssueBranch(name),
+    );
+    if (target) this.switchBranch(target);
+  }
+
   /**
    * Fork a new agent lane from the current integration branch head.
    * Writes `vcs:laneCreate` to the integration journal only.
@@ -1881,7 +1915,14 @@ for (const event of scanEvents) {
       );
     }
 
-    const baseBranch = opts?.fromBranch ?? this.currentBranch;
+    // A closed issue's branch can still be current (closed before the reset in
+    // closeIssue existed, or switched to by hand). It is never a default base
+    // (TRL-81).
+    const baseBranch =
+      opts?.fromBranch ??
+      (this.isClosedIssueBranch(this.currentBranch)
+        ? this.config.defaultBranch
+        : this.currentBranch);
     const baseOpHash =
       branchMod.getBranchHeadOpHash(this._ctx(), baseBranch) ??
       this.opLog.getLastOp()?.hash;
@@ -2833,6 +2874,15 @@ for (const event of scanEvents) {
     let promoteResult: lanePromoteMod.LanePromoteResult | undefined;
     if (opts?.confirm) {
       promoteResult = await this.autoPromoteIssueLaneBeforeClose(id, opts);
+      // Reset currentBranch BEFORE the close op (TRL-81). A branch head only
+      // moves while its branch is current, so this way the close op advances
+      // the branch we return to, and the next lane forks from an up-to-date
+      // head. The unconfirmed call writes nothing and throws if the close
+      // would be refused.
+      await issueMod.closeIssue(this._ctx(), id);
+      this.leaveClosingIssueBranch(
+        issueMod.getIssue(this._ctx(), id)?.branchName,
+      );
     }
 
     const result = await issueMod.closeIssue(this._ctx(), id, opts);
