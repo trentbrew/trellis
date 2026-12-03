@@ -1,9 +1,10 @@
 # ADR 0067: SQLite-backed materialized fact store for low-RAM hub hosting
 
-**Status:** Proposed  
+**Status:** Proposed for the materialized store. Tactical mitigations shipped
+2026-12-03 in `d840d47` — see [Shipped](#shipped-tactical-mitigations-d840d47-2026-12-03).  
 **Date:** 2026-12-03  
 **Depends on:** [0008](./0008-store-op-decomposition.md) (op decomposition), [0047](./0047-datalog-logic-layer.md) (datalog query engine)  
-**Impacted components:** `src/core/store/eav-store.ts`, `src/core/kernel/trellis-kernel.ts`, `src/core/persist/sqlite-backend.ts`, `src/core/persist/better-sqlite-backend.ts`, `src/core/query/engine.ts`
+**Impacted components:** shipped in `d840d47`: `src/core/store/eav-store.ts`, `src/core/persist/sqlite-backend.ts`. Proposed only: `src/core/kernel/trellis-kernel.ts`, `src/core/persist/better-sqlite-backend.ts`, `src/core/query/engine.ts`
 
 ## Context
 
@@ -12,10 +13,50 @@
 Observed on a production `trellis-hub` instance (`~115.8k` ops):
 - `trellis-hub.service` consumed **1.1 GB** cgroup memory (**2.6 GB** peak, **256.9 MB** swap / **575.9 MB** swap peak).
 - Process RSS + swap was **~380 MB** (`~296 MB` private dirty JS/Bun heap) due to holding all `Fact` objects and three nested `Map<string, Map<string, ...>>` indexes (`eavIndex`, `aevIndex`, `aveIndex`) in JavaScriptCore heap.
-- `default.sqlite` grew to **2.1 GB** (`1,712 MB` in `snapshots` across 103 unpruned ~27 MB JSON rows, plus `383.5 MB` in `ops`).
+- `default.sqlite` grew to **2.26 GB** (`1.82 GB` in `snapshots` across **104** unpruned 27–29 MB JSON rows, plus `336.6 MB` in `ops`).
 - `JSON.stringify` on `checkpoint()` and `JSON.parse` on `boot()` allocate hundreds of megabytes of transient strings/objects, driving the **2.6 GB** memory peak.
 
 Tactical mitigations (pruning `snapshots` to the latest 2 rows, bounding SQLite `cache_size`, compacting `deleteFacts` tombstones, and storing singleton index entries without `Set<number>` allocations) reduce the spike and JS heap overhead, but the fundamental bottleneck remains: **duplicating the entire SQLite-persisted graph in JS heap.**
+
+## Shipped tactical mitigations (`d840d47`, 2026-12-03)
+
+These landed on `main` before this ADR is accepted. Each reduces the peak or the
+disk growth; none of them removes the JS-heap duplication this ADR is about.
+
+| Mitigation | Where | Effect |
+| --- | --- | --- |
+| Snapshot retention | `saveSnapshot()` — `src/core/persist/sqlite-backend.ts` | Keeps the newest **2** rows; insert + prune in one transaction |
+| SQLite bounds | `init()` — same file | `cache_size=-16384` (16 MB page cache), `mmap_size=0`, `busy_timeout=5000` |
+| Singleton index buckets | `IndexBucket` — `src/core/store/eav-store.ts` | No `Set<number>` until a second fact shares the same key |
+| Slot recycling | `deleteFacts()` + `freeIndices` | Deleted slots are reused; the array stops growing with edit churn |
+
+Measured on the live hub: `default.sqlite` **2.26 GB → 477 MB** after pruning to 2
+rows and `VACUUM`; startup cgroup peak **2.6 GB → 1.72 GB**; early steady state
+**181 MB → 75 MB**.
+
+### Kernel-visible behaviour changes
+
+`src/core/kernel/trellis-kernel.ts` is **not modified**, but it consumes these
+contracts on every read and write. Anything that depends on the old behaviour has
+to change deliberately.
+
+1. **Snapshot retention is now 2.** `TrellisKernel.checkpoint()` rotates instead
+   of appending. Safe because `boot()` reads only `loadLatestSnapshot()` and
+   `timeTravel()` replays raw ops — no path reads a historical snapshot.
+   **Scope: Bun only.** `BetterSqliteKernelBackend` (Node / better-sqlite3) is a
+   separate implementation and still appends every snapshot.
+2. **`getStats().totalFacts` counts live facts**, excluding tombstones left by
+   `deleteFacts`. It previously returned the backing-array length and over-counted
+   by one per deleted fact. Consumed by `src/ui/server.ts` stats panels.
+3. **`getAllFacts()` and `snapshot()` are not chronological** once a freed slot is
+   reused: a newer fact can precede an older surviving one. Index reads
+   (`getFactsByEntity` / `ByAttribute` / `ByValue`) stay chronological.
+   `exportGraph()` is unaffected (it uses `getAllFacts()` only to build an ID set);
+   CLI fact dumps print in backing-array order.
+
+Pinned by `test/core/eav-store-contracts.test.ts` (all runners) and
+`test/core/sqlite-snapshot-retention.test.ts` (`bun test` only; skips under Node).
+Change the tests, the JSDoc, and the CHANGELOG together, or not at all.
 
 ## Decision
 

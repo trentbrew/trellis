@@ -165,6 +165,12 @@ export function jsonEntityFacts(
   return facts;
 }
 
+/**
+ * One index bucket. A singleton is stored as a bare fact index; it is promoted
+ * to a Set only when a second fact lands on the same key, and demoted back when
+ * deletion leaves one. This keeps the common one-fact-per-(entity,attr) case free
+ * of Set allocations (d840d47).
+ */
 export type IndexBucket = number | Set<number>;
 
 function addToIndex(
@@ -222,6 +228,7 @@ function removeFromIndex(
  */
 export class EAVStore {
   private facts: Fact[] = [];
+  /** Slots freed by `deleteFacts`, reused by `addFacts`. Length == tombstone count. */
   private freeIndices: number[] = [];
   private links: Link[] = [];
   private catalog: Map<string, CatalogEntry> = new Map();
@@ -286,6 +293,15 @@ export class EAVStore {
     }
   }
 
+  /**
+   * Delete facts and recycle their backing slots.
+   *
+   * A deleted fact leaves a tombstone and its index is pushed to `freeIndices`;
+   * the next `addFacts` reuses that slot instead of growing the array, so edit
+   * churn no longer inflates the store. Reuse is also why `getAllFacts()` is not
+   * chronological — index reads are unaffected because `removeFromIndex` demotes
+   * a two-element Set back to a bare index.
+   */
   deleteFacts(factsToDelete: Fact[]): void {
     for (const fact of factsToDelete) {
       // Find the fact index
@@ -553,7 +569,16 @@ export class EAVStore {
       .sort((a, b) => a.attribute.localeCompare(b.attribute));
   }
 
-  // Statistics
+  /**
+   * All live facts.
+   *
+   * Ordering: backing-array order, which is **not chronological** once slots are
+   * recycled. `deleteFacts` frees a slot and `addFacts` reuses the lowest freed
+   * index, so a newly added fact can appear before an older surviving one here.
+   * Unfiltered index reads (`getFactsByEntity` / `ByAttribute` / `ByValue`) stay
+   * chronological; only this method and `snapshot()` expose array order.
+   * Pinned by `test/core/eav-store-contracts.test.ts`.
+   */
   getAllFacts(): Fact[] {
     return this.facts.filter((f): f is Fact => f !== undefined);
   }
@@ -608,6 +633,14 @@ export class EAVStore {
     return results;
   }
 
+  /**
+   * Store statistics.
+   *
+   * `totalFacts` counts **live** facts: it subtracts the tombstoned slots that
+   * `deleteFacts` leaves behind. Before d840d47 it returned the backing-array
+   * length and over-counted by one per deleted fact (a 3-fact store that
+   * deleted 1 reported 4 total). Surfaced by `src/ui/server.ts` stats panels.
+   */
   getStats() {
     return {
       totalFacts: this.facts.length - this.freeIndices.length,
@@ -620,6 +653,10 @@ export class EAVStore {
 
   /**
    * Creates a serializable snapshot of the current store state.
+   *
+   * Ordering: same caveat as `getAllFacts()` — facts are emitted in backing-array
+   * order, so after slot reuse this is not chronological. Emitted bytes are
+   * therefore not stable across delete+add sequences; nothing hashes them today.
    */
   snapshot(): { facts: Fact[]; links: Link[]; catalog: CatalogEntry[] } {
     return {

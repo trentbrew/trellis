@@ -334,6 +334,21 @@ export class SqliteKernelBackend implements KernelBackend {
   // Snapshot operations
   // -------------------------------------------------------------------------
 
+  /**
+   * Persist a snapshot, then prune older snapshot rows.
+   *
+   * CONTRACT (d840d47): only the newest **2** snapshot rows survive. The insert
+   * and the prune run in one transaction, so a failed write can never leave the
+   * table empty or over the retention quota.
+   *
+   * Kernel-visible consequence: `TrellisKernel.checkpoint()` now *rotates*
+   * snapshots instead of appending forever. Safe because nothing reads
+   * historical snapshots — `boot()` calls `loadLatestSnapshot()` and
+   * `timeTravel()` replays raw ops, never an older snapshot.
+   *
+   * Scope: this class only. `BetterSqliteKernelBackend` (Node / better-sqlite3)
+   * is a separate implementation and still keeps every snapshot.
+   */
   saveSnapshot(lastOpHash: string, data: any): void {
     const serialized = JSON.stringify(data);
     const tx = this.db.transaction(() => {

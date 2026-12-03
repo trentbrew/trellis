@@ -4,6 +4,33 @@ Notable changes by release date and version. See
 [trellis.computer/changelog](https://trellis.computer/changelog) for the public
 site copy.
 
+## trellis [Unreleased] — 2026-12-03
+
+**Snapshot growth is bounded, and three kernel-visible behaviours changed.** If
+you read only one entry, read this one.
+
+- **perf(persist)** — snapshot retention, SQLite page-cache bounds, and cheap EAV
+  index buckets (`d840d47`, [ADR 0067](docs/adr/0067-sqlite-backed-materialized-store.md)).
+  Live hub: `default.sqlite` **2.26 GB → 477 MB**, startup peak **2.6 GB → 1.72 GB**.
+
+**Behavioral changes — check your callers:**
+
+- **Only the newest 2 snapshots are kept.** `saveSnapshot()` now prunes inside its
+  transaction, so `TrellisKernel.checkpoint()` rotates instead of appending.
+  `boot()` and `timeTravel()` are unaffected (they use the latest snapshot and raw
+  ops respectively). **Bun only** — `BetterSqliteKernelBackend` (Node /
+  better-sqlite3) still appends every snapshot.
+- **`getStats().totalFacts` now counts live facts**, not backing-array slots. It
+  used to over-count by one per deleted fact. Affects the stats panels in
+  `src/ui/server.ts`.
+- **`getAllFacts()` / `snapshot()` are no longer chronological** after a deleted
+  slot is reused by a later add: a newer fact can precede an older one. Indexed
+  reads (`getFactsByEntity` / `ByAttribute` / `ByValue`) are unchanged and stay
+  chronological. CLI fact dumps print in backing-array order.
+
+Contracts are pinned by `test/core/eav-store-contracts.test.ts` and
+`test/core/sqlite-snapshot-retention.test.ts`.
+
 ## trellis [4.2.2] — 2026-11-19
 
 - **`db serve --host`** — bind the database server to one interface. Default is
