@@ -92,6 +92,7 @@ export class SqliteKernelBackend implements KernelBackend {
     getLast: ReturnType<Database['prepare']>;
     count: ReturnType<Database['prepare']>;
     saveSnapshot: ReturnType<Database['prepare']>;
+    pruneSnapshots: ReturnType<Database['prepare']>;
     loadSnapshot: ReturnType<Database['prepare']>;
     putBlob: ReturnType<Database['prepare']>;
     getBlob: ReturnType<Database['prepare']>;
@@ -107,6 +108,9 @@ export class SqliteKernelBackend implements KernelBackend {
     this.db.exec('PRAGMA journal_mode=WAL;');
     this.db.exec('PRAGMA foreign_keys=ON;');
     this.db.exec('PRAGMA synchronous=NORMAL;');
+    this.db.exec('PRAGMA cache_size=-16384;');
+    this.db.exec('PRAGMA mmap_size=0;');
+    this.db.exec('PRAGMA busy_timeout=5000;');
     this.db.exec(SCHEMA_SQL);
     this._prepareStatements();
   }
@@ -163,6 +167,10 @@ export class SqliteKernelBackend implements KernelBackend {
       saveSnapshot: this.db.prepare(`
         INSERT INTO snapshots (last_op_hash, data)
         VALUES ($lastOpHash, $data)
+      `),
+      pruneSnapshots: this.db.prepare(`
+        DELETE FROM snapshots
+        WHERE id NOT IN (SELECT id FROM snapshots ORDER BY id DESC LIMIT $keep)
       `),
       loadSnapshot: this.db.prepare(`
         SELECT last_op_hash, data FROM snapshots
@@ -327,10 +335,15 @@ export class SqliteKernelBackend implements KernelBackend {
   // -------------------------------------------------------------------------
 
   saveSnapshot(lastOpHash: string, data: any): void {
-    this._stmts!.saveSnapshot.run({
-      $lastOpHash: lastOpHash,
-      $data: JSON.stringify(data),
+    const serialized = JSON.stringify(data);
+    const tx = this.db.transaction(() => {
+      this._stmts!.saveSnapshot.run({
+        $lastOpHash: lastOpHash,
+        $data: serialized,
+      });
+      this._stmts!.pruneSnapshots.run({ $keep: 2 });
     });
+    tx();
   }
 
   loadLatestSnapshot(): { lastOpHash: string; data: any } | undefined {

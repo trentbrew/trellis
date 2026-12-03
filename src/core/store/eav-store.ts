@@ -165,18 +165,71 @@ export function jsonEntityFacts(
   return facts;
 }
 
+export type IndexBucket = number | Set<number>;
+
+function addToIndex(
+  index: Map<string, Map<string, IndexBucket>>,
+  k1: string,
+  k2: string,
+  factIdx: number,
+): void {
+  let inner = index.get(k1);
+  if (!inner) {
+    inner = new Map();
+    index.set(k1, inner);
+  }
+  const existing = inner.get(k2);
+  if (existing === undefined) {
+    inner.set(k2, factIdx);
+  } else if (typeof existing === 'number') {
+    if (existing !== factIdx) {
+      inner.set(k2, new Set([existing, factIdx]));
+    }
+  } else {
+    existing.add(factIdx);
+  }
+}
+
+function removeFromIndex(
+  index: Map<string, Map<string, IndexBucket>>,
+  k1: string,
+  k2: string,
+  factIdx: number,
+): void {
+  const inner = index.get(k1);
+  if (!inner) return;
+  const existing = inner.get(k2);
+  if (existing === undefined) return;
+  if (typeof existing === 'number') {
+    if (existing === factIdx) {
+      inner.delete(k2);
+      if (inner.size === 0) index.delete(k1);
+    }
+  } else {
+    existing.delete(factIdx);
+    if (existing.size === 0) {
+      inner.delete(k2);
+      if (inner.size === 0) index.delete(k1);
+    } else if (existing.size === 1) {
+      const only = existing.values().next().value!;
+      inner.set(k2, only);
+    }
+  }
+}
+
 /**
  * In-memory EAV triple store
  */
 export class EAVStore {
   private facts: Fact[] = [];
+  private freeIndices: number[] = [];
   private links: Link[] = [];
   private catalog: Map<string, CatalogEntry> = new Map();
 
-  // Indexes for fast lookups
-  private eavIndex: Map<string, Map<string, Set<number>>> = new Map();
-  private aevIndex: Map<string, Map<string, Set<number>>> = new Map();
-  private aveIndex: Map<string, Map<Atom, Set<number>>> = new Map();
+  // Indexes for fast lookups (singletons stored as bare number to avoid JSSet overhead)
+  private eavIndex: Map<string, Map<string, IndexBucket>> = new Map();
+  private aevIndex: Map<string, Map<string, IndexBucket>> = new Map();
+  private aveIndex: Map<string, Map<string, IndexBucket>> = new Map();
 
   // Link indexes for graph queries
   private linkIndex: Map<string, Map<string, Set<string>>> = new Map(); // e1 -> a -> e2s
@@ -194,8 +247,12 @@ export class EAVStore {
         if (this.hasFact(fact.e, fact.a, fact.v)) {
           continue;
         }
-        this.facts.push(fact);
-        this.updateIndexes(fact, this.facts.length - 1);
+        const idx =
+          this.freeIndices.length > 0
+            ? this.freeIndices.pop()!
+            : this.facts.length;
+        this.facts[idx] = fact;
+        this.updateIndexes(fact, idx);
         this.updateCatalog(fact);
       }
     }
@@ -206,10 +263,14 @@ export class EAVStore {
    */
   private hasFact(entity: string, attribute: string, value: Atom): boolean {
     const valueKey = this.valueKey(value);
-    const indices = this.aveIndex.get(attribute)?.get(valueKey);
-    if (!indices) return false;
+    const bucket = this.aveIndex.get(attribute)?.get(valueKey);
+    if (bucket === undefined) return false;
 
-    for (const idx of indices) {
+    if (typeof bucket === 'number') {
+      const fact = this.facts[bucket];
+      return Boolean(fact && fact.e === entity && fact.a === attribute);
+    }
+    for (const idx of bucket) {
       const fact = this.facts[idx];
       if (fact && fact.e === entity && fact.a === attribute) {
         return true;
@@ -229,34 +290,33 @@ export class EAVStore {
     for (const fact of factsToDelete) {
       // Find the fact index
       const valueKey = this.valueKey(fact.v);
-      const indices = this.aveIndex.get(fact.a)?.get(valueKey);
-      if (!indices) continue;
+      const bucket = this.aveIndex.get(fact.a)?.get(valueKey);
+      if (bucket === undefined) continue;
 
       let foundIdx = -1;
-      for (const idx of indices) {
-        const storedFact = this.facts[idx];
+      if (typeof bucket === 'number') {
+        const storedFact = this.facts[bucket];
         if (storedFact && storedFact.e === fact.e && storedFact.a === fact.a) {
-          foundIdx = idx;
-          break;
+          foundIdx = bucket;
+        }
+      } else {
+        for (const idx of bucket) {
+          const storedFact = this.facts[idx];
+          if (storedFact && storedFact.e === fact.e && storedFact.a === fact.a) {
+            foundIdx = idx;
+            break;
+          }
         }
       }
 
       if (foundIdx !== -1) {
-        // Remove from main facts (set to null to maintain indices if needed, or just remove and rebuild)
-        // For simplicity and to keep indices valid without shifting, we'll set to undefined
         this.facts[foundIdx] = undefined as any;
+        this.freeIndices.push(foundIdx);
 
-        // Remove from indexes
-        this.eavIndex.get(fact.e)?.get(fact.a)?.delete(foundIdx);
-        this.aevIndex.get(fact.a)?.get(fact.e)?.delete(foundIdx);
-        this.aveIndex.get(fact.a)?.get(valueKey)?.delete(foundIdx);
-
-        // Update catalog (approximate, since we don't fully rebuild it)
-        const entry = this.catalog.get(fact.a);
-        if (entry) {
-          // If we had a specific count, we'd decrement, but distinctCount needs re-check
-          // For now we'll just leave it or let it be refreshed later
-        }
+        // Remove from indexes and prune empty buckets
+        removeFromIndex(this.eavIndex, fact.e, fact.a, foundIdx);
+        removeFromIndex(this.aevIndex, fact.a, fact.e, foundIdx);
+        removeFromIndex(this.aveIndex, fact.a, valueKey, foundIdx);
       }
     }
   }
@@ -288,33 +348,9 @@ export class EAVStore {
   }
 
   private updateIndexes(fact: Fact, index: number): void {
-    // EAV index: entity -> attribute -> fact indices
-    if (!this.eavIndex.has(fact.e)) {
-      this.eavIndex.set(fact.e, new Map());
-    }
-    if (!this.eavIndex.get(fact.e)!.has(fact.a)) {
-      this.eavIndex.get(fact.e)!.set(fact.a, new Set());
-    }
-    this.eavIndex.get(fact.e)!.get(fact.a)!.add(index);
-
-    // AEV index: attribute -> entity -> fact indices
-    if (!this.aevIndex.has(fact.a)) {
-      this.aevIndex.set(fact.a, new Map());
-    }
-    if (!this.aevIndex.get(fact.a)!.has(fact.e)) {
-      this.aevIndex.get(fact.a)!.set(fact.e, new Set());
-    }
-    this.aevIndex.get(fact.a)!.get(fact.e)!.add(index);
-
-    // AVE index: attribute -> value -> fact indices
-    if (!this.aveIndex.has(fact.a)) {
-      this.aveIndex.set(fact.a, new Map());
-    }
-    const valueKey = this.valueKey(fact.v);
-    if (!this.aveIndex.get(fact.a)!.has(valueKey)) {
-      this.aveIndex.get(fact.a)!.set(valueKey, new Set());
-    }
-    this.aveIndex.get(fact.a)!.get(valueKey)!.add(index);
+    addToIndex(this.eavIndex, fact.e, fact.a, index);
+    addToIndex(this.aevIndex, fact.a, fact.e, index);
+    addToIndex(this.aveIndex, fact.a, this.valueKey(fact.v), index);
   }
 
   private updateLinkIndexes(link: Link): void {
@@ -367,7 +403,7 @@ export class EAVStore {
 
     // Update cardinality (if we see multiple values for same entity+attribute)
     const entityAttrs = this.eavIndex.get(fact.e)?.get(fact.a);
-    if (entityAttrs && entityAttrs.size > 1) {
+    if (typeof entityAttrs === 'object' && entityAttrs.size > 1) {
       entry.cardinality = 'many';
     }
 
@@ -409,11 +445,14 @@ export class EAVStore {
     if (!indices) return [];
 
     const result: Fact[] = [];
-    for (const attrIndices of indices.values()) {
-      for (const idx of attrIndices) {
-        const fact = this.facts[idx];
-        if (fact) {
-          result.push(fact);
+    for (const bucket of indices.values()) {
+      if (typeof bucket === 'number') {
+        const fact = this.facts[bucket];
+        if (fact) result.push(fact);
+      } else {
+        for (const idx of bucket) {
+          const fact = this.facts[idx];
+          if (fact) result.push(fact);
         }
       }
     }
@@ -425,11 +464,14 @@ export class EAVStore {
     if (!indices) return [];
 
     const result: Fact[] = [];
-    for (const entityIndices of indices.values()) {
-      for (const idx of entityIndices) {
-        const fact = this.facts[idx];
-        if (fact) {
-          result.push(fact);
+    for (const bucket of indices.values()) {
+      if (typeof bucket === 'number') {
+        const fact = this.facts[bucket];
+        if (fact) result.push(fact);
+      } else {
+        for (const idx of bucket) {
+          const fact = this.facts[idx];
+          if (fact) result.push(fact);
         }
       }
     }
@@ -437,12 +479,19 @@ export class EAVStore {
   }
 
   getFactsByValue(attribute: string, value: Atom): Fact[] {
-    const indices = this.aveIndex.get(attribute)?.get(this.valueKey(value));
-    if (!indices) return [];
+    const bucket = this.aveIndex.get(attribute)?.get(this.valueKey(value));
+    if (bucket === undefined) return [];
 
-    return Array.from(indices)
-      .map((idx) => this.facts[idx])
-      .filter((fact): fact is Fact => fact !== undefined);
+    if (typeof bucket === 'number') {
+      const fact = this.facts[bucket];
+      return fact ? [fact] : [];
+    }
+    const result: Fact[] = [];
+    for (const idx of bucket) {
+      const fact = this.facts[idx];
+      if (fact) result.push(fact);
+    }
+    return result;
   }
 
   getCatalog(): CatalogEntry[] {
@@ -468,19 +517,24 @@ export class EAVStore {
       { types: Set<AttributeValueType>; many: boolean; entityCount: number }
     >();
     for (const entity of entities) {
-      for (const [attribute, indices] of this.eavIndex.get(entity) ?? []) {
+      for (const [attribute, bucket] of this.eavIndex.get(entity) ?? []) {
         if (attribute === 'type') continue;
         let live = 0;
         let shape = seen.get(attribute);
-        for (const idx of indices) {
+        const visit = (idx: number) => {
           const fact = this.facts[idx];
-          if (!fact) continue;
+          if (!fact) return;
           if (!shape) {
             shape = { types: new Set(), many: false, entityCount: 0 };
             seen.set(attribute, shape);
           }
           shape.types.add(this.inferType(fact.v));
           live++;
+        };
+        if (typeof bucket === 'number') {
+          visit(bucket);
+        } else {
+          for (const idx of bucket) visit(idx);
         }
         if (!shape || live === 0) continue;
         shape.entityCount++;
@@ -556,7 +610,7 @@ export class EAVStore {
 
   getStats() {
     return {
-      totalFacts: this.facts.length,
+      totalFacts: this.facts.length - this.freeIndices.length,
       totalLinks: this.links.length,
       uniqueEntities: this.eavIndex.size,
       uniqueAttributes: this.aevIndex.size,
@@ -585,6 +639,7 @@ export class EAVStore {
   }): void {
     // Clear current state
     this.facts = [];
+    this.freeIndices = [];
     this.links = [];
     this.catalog.clear();
     this.eavIndex.clear();
