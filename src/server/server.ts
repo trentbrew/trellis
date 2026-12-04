@@ -400,7 +400,7 @@ async function route(
   // ── Health ────────────────────────────────────────────────────────────────
   if (method === 'GET' && path === '/health') {
     const kernel = await ctx.pool.preload(tenantId);
-    const ops = kernel.readAllOps().length;
+    const ops = kernel.opCount();
     return json({
       status: 'ok',
       ops,

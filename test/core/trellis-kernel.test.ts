@@ -38,6 +38,15 @@ describe('TrellisKernel', () => {
     expect(kernel.isBooted()).toBe(true);
   });
 
+  it('opCount matches the op log without loading it', async () => {
+    expect(kernel.opCount()).toBe(0);
+    await kernel.createEntity('user:1', 'User', { name: 'Alice' });
+    await kernel.createEntity('user:2', 'User', { name: 'Bob' });
+    await kernel.deleteEntity('user:1');
+    expect(kernel.opCount()).toBeGreaterThan(0);
+    expect(kernel.opCount()).toBe(kernel.readAllOps().length);
+  });
+
   it('should replay ops on boot', async () => {
     // Create some entities
     await kernel.createEntity('user:1', 'User', { name: 'Alice' });

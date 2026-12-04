@@ -4,10 +4,11 @@
 import { mkdirSync, rmSync, existsSync } from 'fs';
 import { dirname, join } from 'path';
 import { fileURLToPath } from 'url';
-import { describe, expect, it, beforeAll, afterAll } from 'vitest';
+import { describe, expect, it, beforeAll, afterAll, vi } from 'vitest';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { defaultLocalConfig } from '../../src/client/config.js';
+import { TrellisKernel } from '../../src/core/kernel/trellis-kernel.js';
 import { startServer } from '../../src/server/server.js';
 import type { TrellisHttpServer } from '../../src/server/server-shared.js';
 import { TenantPool } from '../../src/server/tenancy.js';
@@ -51,6 +52,21 @@ async function withMcpClient<T>(
     await transport.close();
   }
 }
+
+describe('GET /health', () => {
+  it('counts ops without loading the op log', async () => {
+    const readAll = vi.spyOn(TrellisKernel.prototype, 'readAllOps');
+    try {
+      const res = await fetch(`http://127.0.0.1:${server.port}/health`);
+      const body = (await res.json()) as { status: string; ops: number };
+      expect(body.status).toBe('ok');
+      expect(typeof body.ops).toBe('number');
+      expect(readAll).not.toHaveBeenCalled();
+    } finally {
+      readAll.mockRestore();
+    }
+  });
+});
 
 describe('Room MCP gateway', () => {
   it('lists graph tools', async () => {

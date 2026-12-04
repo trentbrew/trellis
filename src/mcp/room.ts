@@ -196,7 +196,7 @@ export function createRoomMcpServer(ctx: RoomMcpContext): McpServer {
           }
           return jsonText({
             status: 'ok',
-            ops: kernel.readAllOps().length,
+            ops: kernel.opCount(),
             entities: entities.length,
             byType,
             tenantId: effectiveTenant,

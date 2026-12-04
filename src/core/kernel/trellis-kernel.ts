@@ -325,6 +325,14 @@ export class TrellisKernel {
   }
 
   /**
+   * Number of persisted ops, counted by the backend. Use this instead of
+   * `readAllOps().length`, which loads and parses the whole log.
+   */
+  opCount(): number {
+    return this.backend.getOpCount();
+  }
+
+  /**
    * Get the last persisted op.
    */
   getLastOp(): KernelOp | undefined {

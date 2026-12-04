@@ -31,6 +31,10 @@ you read only one entry, read this one.
 Contracts are pinned by `test/core/eav-store-contracts.test.ts` and
 `test/core/sqlite-snapshot-retention.test.ts`.
 
+- **fix(server)** — `/health` and the `graph_health` MCP tool count ops in the
+  database instead of loading the whole op log, which blocked the server for
+  seconds on large graphs. Adds `TrellisKernel.opCount()`.
+
 ## trellis [4.2.2] — 2026-11-19
 
 - **`db serve --host`** — bind the database server to one interface. Default is

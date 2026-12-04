@@ -97,8 +97,8 @@ export function buildRoomGraphSummary(
   const relations = new Set<string>();
   for (const link of store.getAllLinks()) relations.add(link.a);
 
-  const recentMutations = kernel
-    .readAllOps()
+  const allOps = kernel.readAllOps();
+  const recentMutations = allOps
     .slice(-limit)
     .reverse()
     .map((op) => ({
@@ -114,7 +114,7 @@ export function buildRoomGraphSummary(
       factCount,
       linkCount,
       entityCount: entityIds.size,
-      ops: kernel.readAllOps().length,
+      ops: allOps.length,
       tenantId,
     },
     entityTypes,
