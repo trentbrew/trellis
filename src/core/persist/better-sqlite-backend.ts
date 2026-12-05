@@ -52,6 +52,7 @@ export class BetterSqliteKernelBackend implements KernelBackend {
   private _stmts!: {
     insert: any;
     readAll: any;
+    readTail: any;
     readUntil: any;
     readAfter: any;
     getByHash: any;
@@ -90,6 +91,10 @@ export class BetterSqliteKernelBackend implements KernelBackend {
         'INSERT OR REPLACE INTO ops (hash, kind, timestamp, agent_id, previous_hash, payload) VALUES (?, ?, ?, ?, ?, ?)',
       ),
       readAll: db.prepare('SELECT * FROM ops ORDER BY timestamp ASC'),
+      // Same order as readAll (timestamp), read from the end.
+      readTail: db.prepare(
+        'SELECT * FROM ops ORDER BY timestamp DESC, rowid DESC LIMIT ?',
+      ),
       readUntil: db.prepare(
         'SELECT * FROM ops WHERE rowid <= (SELECT rowid FROM ops WHERE hash = ?) ORDER BY rowid ASC',
       ),
@@ -144,6 +149,11 @@ export class BetterSqliteKernelBackend implements KernelBackend {
   readAll(): KernelOp[] {
     const rows = this._stmts.readAll.all() as any[];
     return rows.map(this._rowToOp);
+  }
+
+  readTail(limit: number): KernelOp[] {
+    const rows = this._stmts.readTail.all(limit) as any[];
+    return rows.reverse().map(this._rowToOp);
   }
 
   readUntil(opHash: string): KernelOp[] {

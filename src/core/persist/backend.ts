@@ -81,6 +81,11 @@ export interface KernelBackend {
   getByHash(hash: string): KernelOp | undefined;
   getLastOp(): KernelOp | undefined;
   getOpCount(): number;
+  /**
+   * Last `limit` ops in log order: the same ops as `readAll().slice(-limit)`
+   * without loading the rest. Optional; callers fall back to `readAll()`.
+   */
+  readTail?(limit: number): KernelOp[];
 
   // Snapshot support
   saveSnapshot(lastOpHash: string, data: any): void;

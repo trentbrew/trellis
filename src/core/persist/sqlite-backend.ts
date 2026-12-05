@@ -86,6 +86,7 @@ export class SqliteKernelBackend implements KernelBackend {
     readAfterRowid: ReturnType<Database['prepare']>;
     readTailChunk: ReturnType<Database['prepare']>;
     lastRowid: ReturnType<Database['prepare']>;
+    readTail: ReturnType<Database['prepare']>;
     rowidOf: ReturnType<Database['prepare']>;
     opAtOffset: ReturnType<Database['prepare']>;
     getByHash: ReturnType<Database['prepare']>;
@@ -144,6 +145,10 @@ export class SqliteKernelBackend implements KernelBackend {
         SELECT hash, kind, timestamp, agent_id, previous_hash, payload
         FROM ops WHERE rowid > $rowid
         ORDER BY rowid ASC LIMIT $limit
+      `),
+      readTail: this.db.prepare(`
+        SELECT hash, kind, timestamp, agent_id, previous_hash, payload
+        FROM ops ORDER BY rowid DESC LIMIT $limit
       `),
       lastRowid: this.db.prepare(`
         SELECT COALESCE(MAX(rowid), 0) as max_rowid FROM ops
@@ -217,6 +222,11 @@ export class SqliteKernelBackend implements KernelBackend {
   readAll(): KernelOp[] {
     const rows = this._stmts!.readAll.all() as any[];
     return rows.map(rowToOp);
+  }
+
+  readTail(limit: number): KernelOp[] {
+    const rows = this._stmts!.readTail.all({ $limit: limit }) as any[];
+    return rows.reverse().map(rowToOp);
   }
 
   readUntil(hash: string): KernelOp[] {

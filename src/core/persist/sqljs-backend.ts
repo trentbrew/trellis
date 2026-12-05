@@ -160,6 +160,10 @@ export class SqlJsKernelBackend implements KernelBackend {
         `SELECT hash, kind, timestamp, agent_id, previous_hash, payload
          FROM ops ORDER BY rowid ASC`,
       ),
+      readTail: this.db.prepare(
+        `SELECT hash, kind, timestamp, agent_id, previous_hash, payload
+         FROM ops ORDER BY rowid DESC LIMIT $limit`,
+      ),
       readUntil: this.db.prepare(
         `SELECT hash, kind, timestamp, agent_id, previous_hash, payload
          FROM ops WHERE rowid <= (SELECT rowid FROM ops WHERE hash = $hash)
@@ -213,6 +217,9 @@ export class SqlJsKernelBackend implements KernelBackend {
 
   readAll(): KernelOp[] {
     return this.runAll(this.stmts.readAll);
+  }
+  readTail(limit: number): KernelOp[] {
+    return this.runAll(this.stmts.readTail, { $limit: limit }).reverse();
   }
   readUntil(hash: string): KernelOp[] {
     return this.runAll(this.stmts.readUntil, { $hash: hash });

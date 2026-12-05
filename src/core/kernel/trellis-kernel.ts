@@ -332,6 +332,12 @@ export class TrellisKernel {
     return this.backend.getOpCount();
   }
 
+  /** The last `limit` ops, oldest first, without loading the whole log. */
+  recentOps(limit: number): KernelOp[] {
+    if (limit <= 0) return [];
+    return this.backend.readTail?.(limit) ?? this.backend.readAll().slice(-limit);
+  }
+
   /**
    * Get the last persisted op.
    */

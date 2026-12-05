@@ -34,6 +34,10 @@ Contracts are pinned by `test/core/eav-store-contracts.test.ts` and
 - **fix(server)** — `/health` and the `graph_health` MCP tool count ops in the
   database instead of loading the whole op log, which blocked the server for
   seconds on large graphs. Adds `TrellisKernel.opCount()`.
+- **perf(mcp)** — `get_graph_summary` reads only the recent ops it shows. Adds
+  `TrellisKernel.recentOps()` and an optional `KernelBackend.readTail()`.
+- **fix(cli)** — `trellis db serve` prints the API key only to a terminal, so it
+  no longer lands in service logs.
 
 ## trellis [4.2.2] — 2026-11-19
 

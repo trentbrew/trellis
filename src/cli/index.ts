@@ -6445,7 +6445,15 @@ db.command('serve')
     console.log(chalk.dim(`  Gateway:  http://localhost:${port}/gateway/mcp`));
     console.log(chalk.dim(`  Docs: GET http://localhost:${port}/health`));
     if (config.apiKey) {
-      console.log(chalk.dim(`  Key:  ${config.apiKey}`));
+      // Under a service manager stdout goes to a persistent log, so only show
+      // the key to someone at a terminal.
+      console.log(
+        chalk.dim(
+          process.stdout.isTTY
+            ? `  Key:  ${config.apiKey}`
+            : `  Key:  hidden (stdout is not a terminal)`,
+        ),
+      );
     }
   });
 
