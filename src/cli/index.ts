@@ -16,6 +16,7 @@
 import { Command } from 'commander';
 import chalk from 'chalk';
 import { resolve, join, dirname, relative } from 'path';
+import { tryAcquireCatchUpLock } from '../vcs/catchup-lock.js';
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import {
   scaffoldIssueDoc,
@@ -1275,8 +1276,48 @@ gitCmd
   .option('-p, --path <path>', 'Repository path', '.')
   .option('-b, --branch <name>', 'Branch to advance head to last journaled op')
   .option('--json', 'Emit machine-readable JSON (no color)')
+  .option(
+    '--deadline <ms>',
+    'Abort with exit code 2 after this many ms (0 = no deadline)',
+    '120000',
+  )
   .action(async (opts) => {
     const rootPath = resolveRepoRoot(opts.path);
+    const emit = (payload: Record<string, unknown>, text: string) => {
+      if (opts.json) console.log(JSON.stringify(payload));
+      else console.error(chalk.dim(text));
+    };
+
+    // Hooks spawn this after every agent tool call: one scan per repo at a
+    // time, a hard deadline, and an explicit exit so nothing lingers.
+    const release = tryAcquireCatchUpLock(join(rootPath, '.trellis'));
+    if (!release) {
+      emit({ skipped: 'busy' }, 'Another catch-up is running for this repo; skipped');
+      process.exit(0);
+    }
+    const deadlineMs = Number(opts.deadline);
+    if (!Number.isFinite(deadlineMs) || deadlineMs < 0) {
+      release();
+      console.error(chalk.red(`Invalid --deadline: ${opts.deadline}`));
+      process.exit(1);
+    }
+    if (deadlineMs > 0) {
+      setTimeout(() => {
+        release();
+        emit(
+          { aborted: 'deadline', deadlineMs },
+          `Catch-up aborted after ${deadlineMs}ms (--deadline)`,
+        );
+        process.exit(2);
+      }, deadlineMs);
+    }
+    process.once('SIGTERM', () => {
+      release();
+      process.exit(143);
+    });
+
+    let exitCode = 0;
+    try {
     const engine = new TrellisVcsEngine({
       rootPath,
       provenance: PROVENANCE.cli,
@@ -1318,9 +1359,15 @@ gitCmd
             `⚠ ${result.unreconciled.length} path(s) unreconciled: ${result.unreconciled.join(', ')}`,
           ),
         );
-        process.exit(1);
+        exitCode = 1;
       }
     }
+    } finally {
+      release();
+    }
+    // The engine keeps handles open (no close()); without this the process
+    // never exits and every hook-spawned catch-up leaks.
+    process.exit(exitCode);
   });
 
 // ---------------------------------------------------------------------------
