@@ -3,7 +3,7 @@
  */
 
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
-import { mkdtempSync, rmSync, realpathSync } from 'node:fs';
+import { mkdtempSync, rmSync, realpathSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { spawnSync } from 'node:child_process';
@@ -154,5 +154,36 @@ describe('trellis agent CLI', () => {
     const body = JSON.parse(r.stdout.trim());
     expect(body.agentId).toBe('agent:reader');
     expect(body.prompt).toBe('list active projects');
+  });
+});
+
+describe('trellis agent web', () => {
+  function runWeb(binDir: string, pathTail: string) {
+    const bun = spawnSync('which', ['bun'], { encoding: 'utf8' }).stdout.trim();
+    return spawnSync(bun, ['run', cliSrc, 'agent', 'web'], {
+      cwd: repoRoot,
+      encoding: 'utf8',
+      env: { ...process.env, PATH: `${binDir}:${pathTail}` },
+    });
+  }
+
+  it('runs the launcher on PATH and passes its exit code on', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'trellis-agent-web-'));
+    try {
+      writeFileSync(join(dir, 'trellis-agent-web'), '#!/bin/sh\necho launched\nexit 3\n', {
+        mode: 0o755,
+      });
+      const r = runWeb(dir, process.env.PATH ?? '');
+      expect(r.stdout).toContain('launched');
+      expect(r.status).toBe(3);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('says what is missing when there is no launcher', () => {
+    const r = runWeb('/nonexistent', '/usr/bin:/bin');
+    expect(r.status).toBe(1);
+    expect(r.stderr).toContain('trellis-agent-web');
   });
 });

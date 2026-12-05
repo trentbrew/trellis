@@ -1,5 +1,6 @@
 import { Command } from 'commander';
 import chalk from 'chalk';
+import { spawnSync } from 'child_process';
 import { existsSync } from 'fs';
 import { join } from 'path';
 import {
@@ -20,6 +21,8 @@ import {
   ensureReaderAgent,
 } from '../core/agents/bootstrap.js';
 import type { ConfigureAgentHarnessOptions } from '../core/agents/bootstrap.js';
+
+const AGENT_WEB_LAUNCHER = 'trellis-agent-web';
 
 export function parseAgentRunArgs(
   args: string[],
@@ -179,6 +182,25 @@ export function registerAgentCommands(program: Command): void {
       } catch (err) {
         handleCliError(err);
       }
+    });
+
+  agent
+    .command('web')
+    .description('Open the agent web UI')
+    .action(() => {
+      // The UI ships separately and puts its own launcher on PATH.
+      const result = spawnSync(AGENT_WEB_LAUNCHER, { stdio: 'inherit' });
+      if (result.error) {
+        const missing = (result.error as NodeJS.ErrnoException).code === 'ENOENT';
+        console.error(
+          chalk.red(
+            missing
+              ? `No agent web UI found: \`${AGENT_WEB_LAUNCHER}\` is not on your PATH.`
+              : `Could not run ${AGENT_WEB_LAUNCHER}: ${result.error.message}`,
+          ),
+        );
+      }
+      process.exit(result.status ?? 1);
     });
 
 
