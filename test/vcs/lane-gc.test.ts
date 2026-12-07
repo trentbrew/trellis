@@ -194,6 +194,36 @@ describe('lane-gc sweep (TRL-407)', () => {
     expect(rows.some((r) => r.disposition === 'garden')).toBe(true);
   });
 
+  test('dirty worktree is left, not gardened', async () => {
+    const lane = await engine.createLane({ sessionId: 'ses-dirty' });
+    const meta = loadLaneMeta(join(TEST_ROOT, '.trellis'), lane.id)!;
+    meta.createdAt = new Date(Date.now() - 48 * 60 * 60 * 1000).toISOString();
+    meta.updatedAt = new Date(Date.now() - 48 * 60 * 60 * 1000).toISOString();
+    saveLaneMeta(join(TEST_ROOT, '.trellis'), meta);
+    writeFileSync(join(lane.worktreePath!, 'scratch.txt'), 'uncommitted work\n');
+
+    const rows = await gcLanes(engine);
+    const row = rows.find((r) => r.laneId === lane.id)!;
+    expect(row.disposition).toBe('leave');
+    expect(row.reason).toContain('main checkout');
+  });
+
+  test('apply: a dirty empty lane survives and stays active', async () => {
+    const lane = await engine.createLane({ sessionId: 'ses-dirty-apply' });
+    writeFileSync(join(lane.worktreePath!, 'scratch.txt'), 'uncommitted work\n');
+
+    const rows = await gcLanes(engine, {
+      sessionId: 'ses-dirty-apply',
+      sessionEnd: true,
+      apply: true,
+    });
+    const row = rows.find((r) => r.laneId === lane.id)!;
+    expect(row.disposition).toBe('leave');
+    expect(row.action).toBe('none');
+    expect(loadLaneMeta(join(TEST_ROOT, '.trellis'), lane.id)?.status).toBe('active');
+    expect(existsSync(join(lane.worktreePath!, 'scratch.txt'))).toBe(true);
+  });
+
   test('session-end hook: fresh empty lane gardens immediately and drops', async () => {
     const keep = await engine.createLane({ sessionId: 'ses-keep' });
     const dropLane = await engine.createLane({ sessionId: 'ses-drop' });

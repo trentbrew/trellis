@@ -8,6 +8,9 @@
 import type { TrellisVcsEngine } from '../engine.js';
 import type { IssueInfo } from './issue.js';
 import type { LaneMeta } from './lane.js';
+import { execFileSync } from 'node:child_process';
+import { existsSync, lstatSync, readFileSync, readlinkSync } from 'node:fs';
+import { join } from 'node:path';
 
 export type LaneGcDisposition =
   | 'promote'
@@ -174,13 +177,93 @@ export function classifyLane(input: GcLaneInput): LaneGcRow {
 }
 
 /**
+ * Uncommitted entries in a lane worktree, or null when the probe fails.
+ * Porcelain `-z` avoids quoting; rename/copy entries emit a second path that
+ * we also compare (the source side of a move is a change too).
+ */
+function gitStatusPaths(worktreePath: string): string[] | null {
+  try {
+    const out = execFileSync('git', ['-C', worktreePath, 'status', '--porcelain', '-z'], {
+      encoding: 'utf8',
+      timeout: 5_000,
+      stdio: ['ignore', 'pipe', 'ignore'],
+    });
+    const paths: string[] = [];
+    for (const token of out.split('\0')) {
+      if (!token) continue;
+      const prefixed = /^[ MADRCU?!]{2} (.*)$/s.exec(token);
+      paths.push(prefixed ? prefixed[1] : token);
+    }
+    return paths;
+  } catch {
+    return null;
+  }
+}
+
+function sameEntry(a: string, b: string): boolean {
+  let sa;
+  let sb;
+  try {
+    sa = lstatSync(a);
+    sb = lstatSync(b);
+  } catch {
+    return false;
+  }
+  if (sa.isSymbolicLink() || sb.isSymbolicLink()) {
+    if (!sa.isSymbolicLink() || !sb.isSymbolicLink()) return false;
+    try {
+      return readlinkSync(a) === readlinkSync(b);
+    } catch {
+      return false;
+    }
+  }
+  if (sa.isDirectory() || sb.isDirectory()) return sa.isDirectory() && sb.isDirectory();
+  if (!sa.isFile() || !sb.isFile()) return false;
+  if (sa.size !== sb.size) return false;
+  try {
+    return readFileSync(a).equals(readFileSync(b));
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * True when a lane worktree holds bytes the main checkout does not have.
+ *
+ * A lane is provisioned by reflink-copying the whole workspace, so it inherits
+ * the main checkout's uncommitted files at clone time. Plain `git status` is
+ * therefore always dirty and proves nothing. Compare each dirty entry with the
+ * same path in the root: identical bytes mean inherited (safe to reclaim),
+ * different or lane-only bytes mean unique work (keep it). An untracked
+ * directory is treated as unique rather than walking a possible node_modules.
+ * A failed probe counts as dirty so it can never enable a destructive sweep.
+ */
+function hasUniqueWorktreeBytes(rootPath: string, worktreePath: string): boolean {
+  if (!existsSync(worktreePath)) return false;
+  const paths = gitStatusPaths(worktreePath);
+  if (paths === null) return true;
+  for (const rel of paths) {
+    if (rel.endsWith('/')) return true;
+    const lanePath = join(worktreePath, rel);
+    const rootEntry = join(rootPath, rel);
+    const laneExists = existsSync(lanePath);
+    const rootExists = existsSync(rootEntry);
+    if (!laneExists && !rootExists) continue;
+    if (!laneExists || !rootExists) return true;
+    if (!sameEntry(lanePath, rootEntry)) return true;
+  }
+  return false;
+}
+
+/**
  * Sweep lanes. Default is dry-run: classify everything, mutate nothing.
  * With `apply`, executes dispositions (promote via engine promote path, drop
  * and garden via dropLane — which archives the journal and prunes the
  * worktree).
  *
  * Dirty-guard: a lane whose disposition is destructive is never dropped with
- * ops unless `force` is set — it degrades to `leave`.
+ * ops unless `force` is set — it degrades to `leave`. A worktree holding bytes
+ * the main checkout does not have degrades the same way, even with zero ops.
  */
 export async function gcLanes(
   engine: TrellisVcsEngine,
@@ -203,6 +286,19 @@ export async function gcLanes(
         ...row,
         disposition: 'leave',
         reason: `${row.reason} — dirty (${opCount} ops), needs --force`,
+      });
+      continue;
+    }
+    if (
+      destructive &&
+      lane.worktreePath &&
+      hasUniqueWorktreeBytes(engine.getRootPath(), lane.worktreePath) &&
+      !opts.force
+    ) {
+      rows.push({
+        ...row,
+        disposition: 'leave',
+        reason: `${row.reason} — worktree has changes not in the main checkout, needs --force`,
       });
       continue;
     }
