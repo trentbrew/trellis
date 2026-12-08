@@ -1,6 +1,6 @@
 ---
 name: vcs
-description: Work in a Trellis-tracked repository using issues, agent lanes, milestones, decisions and presence. Use when .trellis/config.json exists, before starting or closing work, when changing branches or worktrees, or when a task needs a durable decision or checkpoint.
+description: Work in a Trellis-tracked repository using issues, agent lanes, milestones, decisions and presence. Use when .trellis/config.json exists, before starting or closing work, when changing branches or worktrees, or when a task needs a durable decision or checkpoint. Also for the Idea Garden (abandoned work) and semantic diffs.
 ---
 
 # VCS work in a Trellis repository
@@ -21,12 +21,15 @@ This is an **interactive lifecycle protocol**, not `trellis workflow run`. Use t
 3. Run `trellis who` to see peers, lanes and claims.
 4. Presence: if the host maintains a heartbeat, it is automatic. Otherwise run `trellis presence announce --client <client>` with a **stable** `TRELLIS_SESSION_ID` (the harness session id or a deterministic kind:pid key), never a fresh random id per call.
 
+Before building something new, check the Idea Garden for abandoned work that already covers it: `trellis garden search -k "<keyword>"`, then `trellis garden revive <id>` if one fits.
+
 ## Claim and isolate
 
 - `trellis issue start <ID>` creates and enters an agent lane (and usually a branch). Use `--no-lane` / `--no-branch` only when the repo's policy explicitly says so.
 - If the command prints `export TRELLIS_LANE_ID=…`, keep that environment variable for the session. Keep `TRELLIS_SESSION_ID` stable.
 - Run `trellis lane status`. Work in the lane worktree it reports, not the main tree.
 - One agent owns one lane. Never edit another agent's worktree or promote their lane.
+- If the lane has picked up work from another domain, start a fresh one with `trellis lane split --name <domain>` before promoting.
 - If blocked, use `trellis issue block <ID> <blocker>` or `trellis issue pause <ID> -n "why and what must happen first"`; do not silently drop the work.
 
 ## Do the work
@@ -39,6 +42,13 @@ This is an **interactive lifecycle protocol**, not `trellis workflow run`. Use t
 - Checkpoint validated chunks with `trellis milestone create -m "..."` and/or `trellis checkpoint`.
 - Presence is ephemeral. Let the host heartbeat keep it fresh; if there is none, refresh with the same stable session id. Do not mint a new session per call.
 
+## Test suites, diffs and handoffs
+
+- If the repo has `.trellis/tests.json`: `trellis test --list`, `trellis test <suite>`, and criteria can name a suite (`trellis issue ac <ID> "<case>" --suite <suite>`).
+- `trellis sdiff <fileA> <fileB>` compares symbols (added, removed, renamed) rather than lines.
+- To record a handoff as a child issue: `trellis protocol send --parent <ID> --from <role> --to <role> --re <ID> --status HANDOFF --body "..."`. Re-orient with `trellis whereami`.
+- VCS lanes isolate file and op journals. The graph MCP `agent:<id>` lanes only attribute graph writes.
+
 ## Verify and finish
 
 - Before checking, review the edge cases the change touches: empty or missing input, a second session or pane, existing user state it could overwrite, other repos or scopes, a fresh machine.
@@ -46,8 +56,9 @@ This is an **interactive lifecycle protocol**, not `trellis workflow run`. Use t
   - **Out of scope or not testable now:** do not add it to this issue. An unverifiable criterion blocks the close and invites gaming the gate. List it in your close report as a follow-up, and create it with `trellis issue create -t "<case>" --parent <ID>` only when the user asks.
 - Run `trellis issue check <ID>` to execute its acceptance criteria. Fix failures.
 - Mark criteria passed with `trellis issue ac-pass <ID> <n>` only after verifying them. Never game the criteria gate.
-- Review the lane with `trellis lane diff <LANE_ID>`. When the work is ready, `trellis lane promote <LANE_ID>` (if using lanes).
-- Close with `trellis issue close <ID> --confirm` when criteria pass. A confirmed close may auto-promote the bound lane.
+- Review the lane with `trellis lane diff <LANE_ID>`. When the work is ready, `trellis lane promote <LANE_ID>` (if using lanes). Preview conflicts first with `--dry-run --explain`; `--require-test` gates on the repo's required suites.
+- Close with `trellis issue close <ID> --confirm` when criteria pass. A confirmed close may auto-promote the bound lane; `--no-promote` refuses to close instead while ops are unpromoted.
+- `trellis lane gc` lists stale lanes (dry run). Run it with `--apply` only when asked.
 - Run `trellis presence clear` when the session ends if presence is not managed by a harness heartbeat.
 - Finish with `turtle-status` or `trellis status`; confirm there is no stale lane or presence.
 - When you write a handoff, give every open item its issue id or mark it `no issue yet`, so a known gap never exists only as prose.
