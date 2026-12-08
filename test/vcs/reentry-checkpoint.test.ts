@@ -33,7 +33,9 @@ describe('writeReentryCheckpoint', () => {
     await engine.enterLane(lane.id);
 
     const cp = engine.writeReentryCheckpoint();
-    expect(cp.issueIds).toContain(issueId);
+    // Checkpointed ids are entity ids (`issue:TRL-N`), the same shape
+    // `findMovedSinceCheckpoint` compares against listIssues()[].id.
+    expect(cp.issueIds).toContain(`issue:${issueId}`);
   });
 
   it('never promotes (checkpoint is side-effect free)', async () => {
@@ -65,9 +67,11 @@ describe('reentryStatus', () => {
 
     const status = engine.reentryStatus();
     expect(status.checkpoint).not.toBeNull();
-    expect(status.checkpoint!.issueIds).toContain(issueOp.vcs.issueId);
+    expect(status.checkpoint!.issueIds).toContain(
+      `issue:${issueOp.vcs.issueId}`,
+    );
     expect(status.activeLaneId).toBe(lane.id);
-    expect(status.issueIds).toContain(issueOp.vcs.issueId);
+    expect(status.issueIds).toContain(`issue:${issueOp.vcs.issueId}`);
   });
 });
 

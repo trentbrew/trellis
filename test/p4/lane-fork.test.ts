@@ -36,7 +36,9 @@ describe('Lane sibling fork (ADR 0006)', () => {
     expect(child.forkedAt).toBeTruthy();
     expect(child.baseOpHash).toBe(parent.baseOpHash);
     expect(child.baseBranch).toBe(parent.baseBranch);
-    expect(child.issueId).toBe('TRL-1');
+    // Lane meta stores the canonical `issue:` key; a fork inherits the
+    // parent's binding unchanged.
+    expect(child.issueId).toBe('issue:TRL-1');
     expect(child.sessionId).toBe('sess-b');
     expect(child.id).not.toBe(parent.id);
 

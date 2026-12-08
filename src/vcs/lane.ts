@@ -40,6 +40,36 @@ export interface LaneMeta {
   updatedAt: string;
 }
 
+/**
+ * Canonical issue key for a lane binding: `issue:TRL-N`.
+ *
+ * Lane meta stores this form so every reader (findLaneForIssue, GC, promote,
+ * coherence) compares one shape. Callers pass either `TRL-135` or
+ * `issue:TRL-135`; storing raw `TRL-135` used to let a second lane claim the
+ * same issue, because the duplicate check only matched the prefixed form.
+ */
+export function laneIssueKey(issueId: string | undefined): string | undefined {
+  if (!issueId) return undefined;
+  const trimmed = issueId.trim();
+  if (!trimmed) return undefined;
+  return trimmed.startsWith('issue:') ? trimmed : `issue:${trimmed}`;
+}
+
+/** Strip the `issue:` prefix, for display and for issue-store lookups. */
+export function plainIssueId(issueId: string | undefined): string | undefined {
+  return issueId?.replace(/^issue:/, '');
+}
+
+/** True when two issue references name the same issue, prefixed or not. */
+export function sameIssue(
+  a: string | undefined,
+  b: string | undefined,
+): boolean {
+  const left = plainIssueId(a);
+  const right = plainIssueId(b);
+  return !!left && left === right;
+}
+
 /** Domain slug: lowercase letters, digits, hyphen, underscore. */
 export function normalizeLaneName(raw: string): string {
   const name = raw.trim().toLowerCase();
@@ -133,7 +163,7 @@ export function createLaneMeta(
     targetBranch: params.targetBranch ?? params.baseBranch,
     headOpHash: params.baseOpHash,
     agentId: params.agentId,
-    issueId: params.issueId,
+    issueId: laneIssueKey(params.issueId),
     sessionId: params.sessionId,
     name: params.name,
     parentLaneId: params.parentLaneId,

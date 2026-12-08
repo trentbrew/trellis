@@ -1419,11 +1419,10 @@ for (const event of scanEvents) {
 
   /** Active lane linked to an issue, if any. */
   findLaneForIssue(issueId: string): LaneMeta | undefined {
-    const normalized = issueId.startsWith('issue:')
-      ? issueId
-      : `issue:${issueId}`;
+    // Compare on the plain id: lanes written before laneIssueKey existed can
+    // still hold a bare `TRL-135`, and those must dedupe against `issue:TRL-135`.
     return this.listLanes().find(
-      (lane) => lane.issueId === normalized && lane.status === 'active',
+      (lane) => lane.status === 'active' && laneMod.sameIssue(lane.issueId, issueId),
     );
   }
 
@@ -1939,8 +1938,9 @@ for (const event of scanEvents) {
       );
     }
 
-    if (opts?.issueId) {
-      const issuePlain = opts.issueId.replace(/^issue:/, '');
+    const issueKey = laneMod.laneIssueKey(opts?.issueId);
+    if (issueKey) {
+      const issuePlain = laneMod.plainIssueId(issueKey)!;
       const duplicate = this.findLaneForIssue(issuePlain);
       if (duplicate) {
         throw new Error(
