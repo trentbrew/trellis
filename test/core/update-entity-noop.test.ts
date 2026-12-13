@@ -48,3 +48,30 @@ describe('updateEntity with unchanged values (TRL-216)', () => {
     expect(ops()).toBe(before + 1);
   });
 });
+
+describe('snapshot counter across restarts', () => {
+  it('counts replayed ops toward the next checkpoint', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'snap-'));
+    const path = join(dir, 'db.sqlite');
+    const open = () => {
+      const k = new TrellisKernel({
+        backend: new SqliteKernelBackend(path),
+        agentId: 'test',
+        snapshotThreshold: 3,
+      });
+      k.boot();
+      return k;
+    };
+    let k = open();
+    for (const i of [1, 2, 3, 4, 5]) await k.addFact('n:1', 'a', i);
+    k.close();
+    k = open(); // replays ops 4 and 5 on top of the snapshot at 3
+    await k.addFact('n:1', 'a', 6);
+    k.close();
+    const backend = new SqliteKernelBackend(path);
+    backend.init();
+    expect(backend.loadLatestSnapshot()!.lastOpHash).toBe(backend.getLastOp()!.hash);
+    backend.close?.();
+    rmSync(dir, { recursive: true, force: true });
+  });
+});

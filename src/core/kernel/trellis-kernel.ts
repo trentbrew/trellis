@@ -156,6 +156,9 @@ export class TrellisKernel {
         this._replayOp(op);
         opsReplayed++;
       }
+      // Count the replayed tail toward the next checkpoint, or a process that
+      // restarts often never reaches the threshold.
+      this.opsSinceSnapshot = opsReplayed;
     } else {
       // Full replay
       const allOps = this.backend.readAll();
