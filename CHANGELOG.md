@@ -31,6 +31,11 @@ you read only one entry, read this one.
 Contracts are pinned by `test/core/eav-store-contracts.test.ts` and
 `test/core/sqlite-snapshot-retention.test.ts`.
 
+- **fix(mcp)** — the VCS MCP server no longer writes a decision record for a
+  successful read-only call (failed ones are still recorded), and collects each
+  call's engine when it ends. On a 17k-op repo it rests at 70–155 MB instead of
+  ~775 MB. Read calls no longer appear in `trellis decision list` or its
+  query-shape counts.
 - **fix(server)** — `/health` and the `graph_health` MCP tool count ops in the
   database instead of loading the whole op log, which blocked the server for
   seconds on large graphs. Adds `TrellisKernel.opCount()`.

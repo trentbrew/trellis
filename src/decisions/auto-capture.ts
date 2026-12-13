@@ -39,6 +39,8 @@ export interface AutoCaptureOpts {
   recorder: DecisionRecorder;
   /** Tool names to exclude from auto-capture (e.g. read-only queries). */
   exclude?: Set<string>;
+  /** Calls to record only when they fail (reads that change nothing). */
+  failuresOnly?: (toolName: string, params: Record<string, unknown>) => boolean;
 }
 
 // ---------------------------------------------------------------------------
@@ -95,6 +97,7 @@ export function wrapToolHandler(
     );
 
     const failed = isErrorResult(result);
+    if (!failed && opts.failuresOnly?.(toolName, params)) return result;
     const decision = buildDecisionInput(
       toolName,
       params,

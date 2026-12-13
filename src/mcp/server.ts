@@ -18,6 +18,8 @@ import { TrellisVcsEngine } from '../engine.js';
 import { HookRegistry } from '../decisions/index.js';
 import { wrapToolHandler } from '../decisions/auto-capture.js';
 import type { DecisionRecorder, ToolHandler } from '../decisions/auto-capture.js';
+import { isReadOnlyCall } from './read-only.js';
+import { releaseMemorySoon } from './release-memory.js';
 import { PROVENANCE } from '../core/persist/canonical-op.js';
 import {
   assembleContextPack,
@@ -63,11 +65,11 @@ export function createTrellisMcpServer(): McpServer {
   // -----------------------------------------------------------------------
   // Decision auto-capture
   //
-  // Every MCP tool invocation becomes a `vcs:decisionRecord` op, giving
-  // agent harnesses an auditable trace of what was asked and what ran.
+  // Every MCP tool invocation that writes, or fails, becomes a
+  // `vcs:decisionRecord` op: an auditable trace of what was asked and ran.
+  // Successful reads are not recorded (see read-only.ts).
   // The recorder resolves the repository from the server's working
   // directory — launch from the repo root (index.ts applies `--path`).
-  // `exclude` can trim noisy read-only tools later; for now capture all.
   // -----------------------------------------------------------------------
   const recorder = createRecorder(process.cwd());
   const register = server.registerTool.bind(server) as (
@@ -79,15 +81,20 @@ export function createTrellisMcpServer(): McpServer {
     name: string,
     config: unknown,
     handler: (args: unknown, extra: unknown) => unknown,
-  ) =>
-    register(
-      name,
-      config,
-      wrapToolHandler(name, handler as ToolHandler, {
-        hooks: hookRegistry,
-        recorder,
-      }) as unknown as (args: unknown, extra: unknown) => unknown,
-    )) as unknown as typeof server.registerTool;
+  ) => {
+    const captured = wrapToolHandler(name, handler as ToolHandler, {
+      hooks: hookRegistry,
+      recorder,
+      failuresOnly: isReadOnlyCall,
+    }) as unknown as (args: unknown, extra: unknown) => Promise<unknown>;
+    return register(name, config, async (args, extra) => {
+      try {
+        return await captured(args, extra);
+      } finally {
+        void releaseMemorySoon();
+      }
+    });
+  }) as unknown as typeof server.registerTool;
 
   // -----------------------------------------------------------------------
   // Tool: trellis_status
@@ -1501,7 +1508,10 @@ export const hookRegistry = new HookRegistry();
  */
 export function createRecorder(repoPath: string): DecisionRecorder {
   return async (decision) => {
+    // Free the tool call's engine before loading a second one.
+    await releaseMemorySoon();
     const engine = getEngine(repoPath);
     await engine.recordDecision(decision);
+    void releaseMemorySoon();
   };
 }
