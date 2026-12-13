@@ -196,7 +196,9 @@ export class TenantPool {
     const kernel = new TrellisKernel({
       backend,
       agentId: this.agentId,
-      snapshotThreshold: 1000,
+      // Each checkpoint stringifies the whole store (~50 MB on a busy hub), so
+      // trade a longer boot replay for fewer memory spikes.
+      snapshotThreshold: 10_000,
     });
     kernel.boot();
     attachStandardMiddleware(kernel);

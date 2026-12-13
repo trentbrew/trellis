@@ -502,8 +502,26 @@ export class TrellisKernel {
     for (const [attr, newValue] of Object.entries(filtered)) {
       // Find existing facts for this attribute
       const existingAttr = existingFacts.filter((f) => f.a === attr);
+      // Rewriting the stored value is not a change (TRL-216).
+      if (
+        existingAttr.length === 1 &&
+        JSON.stringify(existingAttr[0].v) === JSON.stringify(newValue)
+      ) {
+        continue;
+      }
       deleteFacts.push(...existingAttr);
       addFacts.push({ e: entityId, a: attr, v: newValue });
+    }
+
+    // Nothing changed: append no op and leave updatedAt alone. `op` is the
+    // current head, since no new one exists.
+    const head = addFacts.length === 0 ? this.backend.getLastOp() : undefined;
+    if (head) {
+      return {
+        op: head,
+        factsDelta: { added: 0, deleted: 0 },
+        linksDelta: { added: 0, deleted: 0 },
+      };
     }
 
     // Stamp updatedAt unless the caller set it (the loop above already replaced
