@@ -1,11 +1,12 @@
 import { describe, test, expect, beforeEach, afterEach } from 'vitest';
-import { existsSync, mkdirSync, rmSync, writeFileSync } from 'fs';
+import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from 'fs';
 import { join } from 'path';
 import { TrellisVcsEngine } from '../../src/engine.js';
 import { materializeIntegrationOps } from '../../src/vcs/lane-materialize.js';
 import {
   integrationSnapshotPath,
   loadPersistedSnapshot,
+  savePersistedSnapshot,
 } from '../../src/vcs/integration-snapshot.js';
 import { createVcsOp } from '../../src/vcs/ops.js';
 
@@ -120,5 +121,24 @@ describe('integration snapshot persistence', () => {
     expect(stats.integrationSnapshotHit).toBe(false);
     expect(stats.integrationOpsReplayed).toBeGreaterThan(0);
     expect(engine2.queryDecisions()).toHaveLength(1);
+  });
+
+  test('savePersistedSnapshot leaves no leftover .tmp files and survives repeated saves', async () => {
+    const op = await createVcsOp('vcs:decisionRecord', {
+      agentId: 'agent:test',
+      vcs: { decisionId: 'decision:1', decisionContext: 'snap' },
+    });
+    const snapshotPath = integrationSnapshotPath(TEST_ROOT);
+    const cache = materializeIntegrationOps([op], null, op.hash, { snapshotPath });
+
+    for (let idx = 0; idx < 12; idx++) {
+      savePersistedSnapshot(snapshotPath, `trellis:op:${idx}`, cache.store);
+    }
+
+    const leftoverTmp = readdirSync(TEST_ROOT).filter((name) => name.includes('.tmp'));
+    expect(leftoverTmp).toEqual([]);
+    const persisted = loadPersistedSnapshot(snapshotPath);
+    expect(persisted?.tailHash).toBe('trellis:op:11');
+    expect(persisted?.store.facts.length).toBeGreaterThan(0);
   });
 });

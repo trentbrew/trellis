@@ -10,8 +10,10 @@ import {
   mkdirSync,
   readFileSync,
   renameSync,
+  unlinkSync,
   writeFileSync,
 } from 'fs';
+import { randomUUID } from 'crypto';
 import { dirname, join } from 'path';
 import type { CatalogEntry, Fact, Link } from '../core/store/eav-store.js';
 import type { EAVStore } from '../core/store/eav-store.js';
@@ -104,7 +106,16 @@ export function savePersistedSnapshot(
   const dir = dirname(snapshotPath);
   if (!existsSync(dir)) mkdirSync(dir, { recursive: true });
 
-  const tempPath = `${snapshotPath}.tmp`;
-  writeFileSync(tempPath, JSON.stringify(payload));
-  renameSync(tempPath, snapshotPath);
+  const tempPath = `${snapshotPath}.tmp.${process.pid}.${randomUUID().slice(0, 8)}`;
+  try {
+    writeFileSync(tempPath, JSON.stringify(payload));
+    renameSync(tempPath, snapshotPath);
+  } catch (err) {
+    try {
+      unlinkSync(tempPath);
+    } catch {
+      // Ignore cleanup failure when temp file was never created.
+    }
+    throw err;
+  }
 }
