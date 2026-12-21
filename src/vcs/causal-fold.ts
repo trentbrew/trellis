@@ -15,6 +15,8 @@
  *   `previousHash` for v1 ops, `parents[]` for v2 (decision 3).
  * - **Conflicts.** Per `one` slot, the heads are writes no later write
  *   observed. A head the resolved cells contradict is a loser (decision 5).
+ * - **Entity deletes.** A tombstone hides every cell of the entity stamped
+ *   before it; a later write re-creates the entity (decision 6).
  *
  * Read-only and derived: nothing here writes, and nothing reads it to build
  * state. It is the reference the kernel's read path moves onto, and its counts
@@ -29,6 +31,12 @@
 
 import { decompose } from './decompose.js';
 import type { VcsOp } from './types.js';
+
+/**
+ * The attribute of an entity tombstone fact (ADR 0071 decision 6). A retract
+ * with this attribute hides every cell of the entity stamped before it.
+ */
+export const DELETE_ATTRIBUTE = '*';
 
 /** Attributes that hold a set today. Everything else is read as `one`. */
 export const MULTI_VALUED_ATTRIBUTES: ReadonlySet<string> = new Set(['labels', 'tags']);
@@ -116,6 +124,7 @@ export function causalOpsFromJournal(ops: readonly VcsOp[]): CausalOp[] {
   return ops.map((op) => {
     const d = decompose(op);
     const facts: CausalFact[] = [];
+    for (const e of d.deleteEntities) facts.push({ e, a: DELETE_ATTRIBUTE, v: '', assert: false });
     for (const f of d.deleteFacts) facts.push({ e: f.e, a: f.a, v: f.v as FactValue, assert: false });
     for (const f of d.addFacts) facts.push({ e: f.e, a: f.a, v: f.v as FactValue, assert: true });
     const parents = Array.isArray(op.parents)
@@ -241,11 +250,20 @@ export class CausalIndex {
     const wants = opts.entity ?? (() => true);
     const one = opts.one ?? ((a: string) => !MULTI_VALUED_ATTRIBUTES.has(a));
     const slots = new Map<string, Slot>();
+    const deleted = new Map<string, Stamp>();
     for (let i = 0; i < this.ops.length; i++) {
       const facts = this.ops[i].facts;
       for (let seq = 0; seq < facts.length; seq++) {
         const f = facts[seq];
         if (!wants(f.e)) continue;
+        if (f.a === DELETE_ATTRIBUTE) {
+          if (!f.assert) {
+            const at = this.stamp(i, seq);
+            const prior = deleted.get(f.e);
+            if (!prior || compareStamps(at, prior) > 0) deleted.set(f.e, at);
+          }
+          continue;
+        }
         const key = `${f.e}\u0000${f.a}`;
         let slot = slots.get(key);
         if (!slot) {
@@ -267,7 +285,7 @@ export class CausalIndex {
         }
       }
     }
-    return new CausalState(this, slots);
+    return new CausalState(this, slots, deleted);
   }
 }
 
@@ -275,14 +293,28 @@ export class CausalState {
   constructor(
     private readonly index: CausalIndex,
     private readonly slots: Map<string, Slot>,
+    private readonly deleted: Map<string, Stamp> = new Map(),
   ) {}
 
   private live(slot: Slot): Cell[] {
+    const floor = this.deleted.get(slot.e);
     const out: Cell[] = [];
     for (const c of slot.cells.values()) {
-      if (c.present && (!slot.cleared || compareStamps(c.stamp, slot.cleared) >= 0)) out.push(c);
+      if (!c.present) continue;
+      if (slot.cleared && compareStamps(c.stamp, slot.cleared) < 0) continue;
+      if (floor && compareStamps(c.stamp, floor) <= 0) continue;
+      out.push(c);
     }
     return out;
+  }
+
+  /** Entities whose newest tombstone hides every cell they have. */
+  tombstoned(): string[] {
+    const out: string[] = [];
+    for (const e of this.deleted.keys()) {
+      if (!this.entity(e).some((r) => r.value !== undefined)) out.push(e);
+    }
+    return out.sort();
   }
 
   private read(slot: Slot): SlotReading {

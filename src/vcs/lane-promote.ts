@@ -4,7 +4,7 @@
 
 import { EAVStore, type Atom, type Fact } from '../core/store/eav-store.js';
 import type { BlobResolver } from './blob-resolver.js';
-import { decompose } from './decompose.js';
+import { applyDecomposed, decompose } from './decompose.js';
 import { buildFileStateAtOp, type FileState } from './diff.js';
 import { threeWayTextMerge } from './merge.js';
 import { createVcsOp } from './ops.js';
@@ -125,10 +125,7 @@ export const ISSUE_SOFT_COORDINATION_ATTRS = new Set(['title']);
 
 function replayOpIntoStore(store: EAVStore, op: VcsOp): void {
   const d = decompose(op);
-  if (d.deleteFacts.length > 0) store.deleteFacts(d.deleteFacts);
-  if (d.deleteLinks.length > 0) store.deleteLinks(d.deleteLinks);
-  if (d.addFacts.length > 0) store.addFacts(d.addFacts);
-  if (d.addLinks.length > 0) store.addLinks(d.addLinks);
+  applyDecomposed(store, d);
 }
 
 export function resolveBranchHeadFromOps(
@@ -195,6 +192,7 @@ function collectTouchedEntities(op: VcsOp): Set<string> {
   const d = decompose(op);
   const entities = new Set<string>();
   for (const f of [...d.addFacts, ...d.deleteFacts]) entities.add(f.e);
+  for (const e of d.deleteEntities) entities.add(e);
   for (const l of [...d.addLinks, ...d.deleteLinks]) {
     entities.add(l.e1);
     entities.add(l.e2);

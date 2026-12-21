@@ -6,7 +6,7 @@
  */
 
 import { EAVStore } from '../core/store/eav-store.js';
-import { decompose } from './decompose.js';
+import { applyDecomposed, decompose } from './decompose.js';
 import {
   findTailIndex,
   loadPersistedSnapshot,
@@ -49,10 +49,7 @@ export function emptyMaterializationStats(): MaterializationStats {
 
 export function replayOpIntoStore(store: EAVStore, op: VcsOp): void {
   const d = decompose(op);
-  if (d.deleteFacts.length > 0) store.deleteFacts(d.deleteFacts);
-  if (d.deleteLinks.length > 0) store.deleteLinks(d.deleteLinks);
-  if (d.addFacts.length > 0) store.addFacts(d.addFacts);
-  if (d.addLinks.length > 0) store.addLinks(d.addLinks);
+  applyDecomposed(store, d);
 }
 
 /** Clone an EAV store via snapshot/restore (lane overlay fork point). */

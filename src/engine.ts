@@ -23,7 +23,7 @@ import { EAVStore } from './core/store/eav-store.js';
 import type { Fact, Link } from './core/store/eav-store.js';
 import { FileWatcher, type ScanProgress } from './watcher/fs-watcher.js';
 import { Ingestion } from './watcher/ingestion.js';
-import { decompose } from './vcs/decompose.js';
+import { applyDecomposed, decompose } from './vcs/decompose.js';
 import { createVcsOp, isVcsOpKind, verifyVcsOpHash } from './vcs/ops.js';
 import { enforceIngestAuthorization } from './identity/capability.js';
 import { getSigningMaterial } from './identity/pairing.js';
@@ -3575,18 +3575,7 @@ for (const event of scanEvents) {
 
     const decomposed = decompose(opToApply);
 
-    if (decomposed.deleteFacts.length > 0) {
-      this.store.deleteFacts(decomposed.deleteFacts);
-    }
-    if (decomposed.deleteLinks.length > 0) {
-      this.store.deleteLinks(decomposed.deleteLinks);
-    }
-    if (decomposed.addFacts.length > 0) {
-      this.store.addFacts(decomposed.addFacts);
-    }
-    if (decomposed.addLinks.length > 0) {
-      this.store.addLinks(decomposed.addLinks);
-    }
+    applyDecomposed(this.store, decomposed);
 
     if (inLane && !forceIntegration) {
       const laneLog = this.requireActiveLaneLog();
@@ -3724,17 +3713,6 @@ for (const event of scanEvents) {
     // new random id on every rebuild. Journaled ops already carry their ids.
     const decomposed = decompose(op);
 
-    if (decomposed.deleteFacts.length > 0) {
-      this.store.deleteFacts(decomposed.deleteFacts);
-    }
-    if (decomposed.deleteLinks.length > 0) {
-      this.store.deleteLinks(decomposed.deleteLinks);
-    }
-    if (decomposed.addFacts.length > 0) {
-      this.store.addFacts(decomposed.addFacts);
-    }
-    if (decomposed.addLinks.length > 0) {
-      this.store.addLinks(decomposed.addLinks);
-    }
+    applyDecomposed(this.store, decomposed);
   }
 }

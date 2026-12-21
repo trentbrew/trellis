@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   CausalIndex,
+  DELETE_ATTRIBUTE,
   causalOpsFromJournal,
   type CausalFact,
   type CausalOp,
@@ -131,5 +132,28 @@ describe('causal fold (ADR 0071)', () => {
     const ops = causalOpsFromJournal(journal);
     expect(ops.map((o) => o.parents)).toEqual([[], ['j0']]);
     expect(ops[1].time - ops[0].time).toBe(1000);
+  });
+
+  it('an entity tombstone hides attributes the delete never names', () => {
+    const del: CausalFact = { e: 'file:a', a: DELETE_ATTRIBUTE, v: '', assert: false };
+    const ops = [
+      op('h0', null, 1, [set('file:a', 'type', 'FileNode'), set('file:a', 'size', '10')]),
+      op('h1', 'h0', 2, [del, unset('file:a', 'type', 'FileNode')]),
+    ];
+    const state = new CausalIndex(ops).fold();
+    expect(state.slot('file:a', 'size')!.value).toBeUndefined();
+    expect(state.tombstoned()).toEqual(['file:a']);
+  });
+
+  it('a write after the tombstone re-creates the entity', () => {
+    const del: CausalFact = { e: 'file:a', a: DELETE_ATTRIBUTE, v: '', assert: false };
+    const ops = [
+      op('h0', null, 1, [set('file:a', 'size', '10')]),
+      op('h1', 'h0', 2, [del]),
+      op('h2', 'h1', 3, [set('file:a', 'size', '12')]),
+    ];
+    const state = new CausalIndex(ops).fold();
+    expect(state.slot('file:a', 'size')!.value).toBe('12');
+    expect(state.tombstoned()).toEqual([]);
   });
 });
