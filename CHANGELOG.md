@@ -4,7 +4,17 @@ Notable changes by release date and version. See
 [trellis.computer/changelog](https://trellis.computer/changelog) for the public
 site copy.
 
-## trellis [4.3.0] — 2026-12-21
+## trellis [4.3.1] — 2026-12-21
+
+4.3.0 was tagged but never published: `npm publish` runs the full Node test
+suite, and 9 test files failed under it. 4.3.1 is 4.3.0 plus the fixes, which
+are all in tests apart from the first:
+
+- **fix(cli)** — agent grant writes declare their provenance at the call site.
+- **test** — CLI tests run with `HOME` beside the repo they initialize, which
+  the `$HOME` init guard below refuses; `cliVersion` expects the build stamp
+  after a build; the TRL-216 kernel tests pick their SQLite backend for the
+  runtime instead of requiring Bun.
 
 **The snapshot projection changed twice; a full replay runs once on first open.**
 `INTEGRATION_SNAPSHOT_VERSION` is now 4, so a snapshot written by 4.2.x or older is
@@ -41,7 +51,7 @@ in reverse, each time it opens it, until both sides run 4.3.0.
 - **fix(cli)** — `trellis init` and `trellis git journal catch-up` refuse `$HOME`;
   `--force-home` overrides.
 
-### Also in 4.3.0 (2026-12-03)
+### Also in 4.3.1 (2026-12-03)
 
 **Snapshot growth is bounded, and three kernel-visible behaviours changed.** If
 you read only one entry, read this one.
