@@ -151,3 +151,9 @@ Today's file-order reads differ from the TS store on 5 more reads, all known TS 
 ## Addenda
 
 <!-- Append dated notes here. Do not rewrite accepted decision text above. -->
+
+### 2026-12-21: first slices landed
+
+- `b247905`: `src/vcs/causal-fold.ts` reads the journal under decisions 1, 2, 3 and 5. It is read-only, and `trellis issue show` lists the concurrent writes each value overrode. It matches the Rust replay exactly on this repo: 954 conflicts, 52 of them on `status`. The kernel read path does not use it yet.
+- `b490d12` (TRL-524): the integration snapshot is saved only when the store held the journal through the prior tail and the append added exactly one op; otherwise the store is rebuilt. This is the "saved only from a full fold" half of that follow-up. Keying the snapshot on a projection fingerprint is still open, and the version is now 4.
+- `c92a9df` (TRL-525): decision 6 in today's file-order store. `vcs:fileDelete` emits an entity tombstone through one shared apply path, and the causal fold honours it. On a full replay, untyped files go from 51 to 0.
