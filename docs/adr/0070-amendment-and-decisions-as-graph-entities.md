@@ -1,3 +1,11 @@
+---
+title: ADR 0070: Amendment: who may amend a rule or a value, and decisions as graph entities
+description: Amendment is owner-signed; vocabularies declare open or closed; a decision is a graph entity with its markdown as the projection, and work depends on it through blockedBy.
+created: 2026-12-21
+updated: 2026-12-21
+status: proposed
+---
+
 # ADR 0070: Amendment: who may amend a rule or a value, and decisions as graph entities
 
 **Status:** Proposed

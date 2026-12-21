@@ -75,6 +75,8 @@
 | ADR 0067: SQLite-backed materialized fact store for low-RAM hub hosting | draft | [adr/0067-sqlite-backed-materialized-store.md](./adr/0067-sqlite-backed-materialized-store.md) |
 | ADR 0068: The substrate schema boundary | proposed | [adr/0068-substrate-schema-boundary.md](./adr/0068-substrate-schema-boundary.md) |
 | ADR 0069: Declared vocabularies; lexicons extend enum-shaped fields without engine patches | proposed | [adr/0069-declared-vocabularies.md](./adr/0069-declared-vocabularies.md) |
+| ADR 0070: Amendment: who may amend a rule or a value, and decisions as graph entities | proposed | [adr/0070-amendment-and-decisions-as-graph-entities.md](./adr/0070-amendment-and-decisions-as-graph-entities.md) |
+| ADR 0071: Local causality and merge semantics: last writer wins by HLC, recorded forks, visible conflicts | proposed | [adr/0071-local-causality-and-merge-semantics.md](./adr/0071-local-causality-and-merge-semantics.md) |
 | Architecture Decision Records; Agent Lanes | draft | [adr/README.md](./adr/README.md) |
 ## Design Artifacts
 

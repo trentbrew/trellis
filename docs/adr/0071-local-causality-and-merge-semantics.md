@@ -1,0 +1,153 @@
+---
+title: ADR 0071: Local causality and merge semantics: last writer wins by HLC, recorded forks, visible conflicts
+description: Merges are declared per attribute and resolved last-writer-wins by an HLC over the signed timestamp; forks are recorded with parents[], conflicts surfaced, entity deletes are one decision. Amends 0068.
+created: 2026-12-21
+updated: 2026-12-21
+status: proposed
+---
+
+# ADR 0071: Local causality and merge semantics: last writer wins by HLC, recorded forks, visible conflicts
+
+**Status:** Proposed
+**Date:** 2026-12-21
+**Issues:** KRN-521 (decision), TRL-524, TRL-525, KRN-520, KRN-522
+**Depends on:** [0068](./0068-substrate-schema-boundary.md) (decision 5, the protocol precondition), [0021](./0021-canonical-op-hashing-and-provenance.md) (preimages, v2 `parents[]`), [0070](./0070-amendment-and-decisions-as-graph-entities.md) (who may amend a declaration)
+**Related:** [0069](./0069-declared-vocabularies.md) (declared vocabularies), [0061](./0061-lexicons.md) (lexicons), [0067](./0067-sqlite-backed-materialized-store.md) (SQLite store), [JOURNAL-FORMAT](../spec/JOURNAL-FORMAT.md)
+**Amends:** 0068
+**Supersedes:** nothing
+**Superseded by:**
+
+## Context
+
+The integration journal (`.trellis/ops.json`) is meant to be a chain, and it isn't. Several local processes write it: agent hooks spawning `git journal catch-up` after each tool call, the fs watcher, and CLI commands. Each one mints its op from its own in-memory tail. So the journal is a tree of forks flattened into arrival order, and every reader resolves the forks by file position, which nobody chose (KRN-521).
+
+Everything below was measured against this repo's 30,156-op journal with an independent Rust replay (`lab/research/nomic-core`). It reproduces every op hash and matches the TS snapshot fact for fact. A TinyBase replay of the same tree (`lab/research/tinybase-projection`) served as a second opinion.
+
+| Measured | |
+| --- | --- |
+| Fork points in the `previousHash` tree | 1,329 |
+| Unmerged heads | 3,213 |
+| `one`-attribute slots where concurrent writes disagree | 954 (today: hidden by file order) |
+| Delete racing a re-add of the same value | 55 |
+| Stale reads caused by forks | 180 of 182 |
+| Files an add-wins merge resurrects, all gone from disk | 23 |
+| Typeless "deleted" files left live by `vcs:fileDelete` (TRL-525) | 51 |
+| Integration ops promoted from lanes | 1,576, of which 1,554 have lost their signed original |
+
+Three gaps stand behind those numbers:
+
+1. **Merge semantics are undeclared.** The store infers cardinality from data (`eav-store.ts:91`: "many when some entity holds more than one"). Readers take the last value by position (`getIssueFact`). Nothing says what a concurrent write means.
+2. **Ops carry read-derived values.** A write records the old value it saw (`oldContentHash`, retract-the-previous-status). A fork turns that into a stale read written down as fact. Under the KRN-520 bulk create, closes it had already observed read as backlog.
+3. **Stamps have no authority.** File position is an artifact. The fold needs an order every peer derives identically from the bytes.
+
+## Decision
+
+### 1. Merge semantics are declared on attribute entities
+
+Each attribute declares its cardinality, `one` or `many`, on its attribute entity (Datomic-style, as ADR 0069 does for vocabularies). Nothing is inferred from data. Resolution is per value cell, `(e, a, v)`, last writer wins by stamp, *delete included*:
+
+- an assert makes the cell present, and a retract leaves a tombstone. The later stamp wins either way.
+- for a `one` attribute, an assert also hides every value stamped before it.
+- the result is the same in every arrival order. Cells take maxima of a total order, so any two replicas with the same ops read the same state.
+
+Changing an attribute's declaration is an amendment and goes through ADR 0070's authority rule.
+
+### 2. The stamp is a hybrid logical clock over the op's signed timestamp
+
+```
+hlc(op) = max(op.timestamp, 1 + max(hlc(parent) for each parent))
+order   = (hlc, op hash, fact position in the op)
+```
+
+- **The writer's clock is the input, but it can't move an op backwards.** An op always outranks everything it observed, so a slow clock is bumped. 61 existing ops need this.
+- **The stamp is derivable from bytes already on disk.** `timestamp` is in the hash preimage of both envelope versions, so signatures cover it. No field is added and no op is re-encoded.
+- **A clock far in the future makes the op wait locally,** and it becomes admissible once the reader's clock catches up. It is never rejected, so validity stays a function of the op and its past. (TinyBase's default 300 s skew cap silently drops such writes.)
+- **A pure Lamport counter was measured and rejected.** It trusts no clock, but it ranks by chain depth: in the 26 `lastModified` races where the two clocks disagree, Lamport keeps the *older* value every time.
+
+### 3. Forks are recorded, not prevented (option B)
+
+New ops use the v2 envelope's `parents[]` (JOURNAL-FORMAT §6). An op names every head its writer actually observed. A fork is normal, and a writer that has observed several heads merges them simply by citing them all. No special merge op is needed, because merging is the fold in decision 1.
+
+- **Option A** (re-derive under the append lock) is rejected. It only keeps the chain linear if the whole read-modify-write runs inside the lock, which the watcher's disk scans and agent hooks can't guarantee. And it would record causality the writer never had.
+- **Option A′** (journal on SQLite transactions, ADR 0067) is *permitted* as a local optimization, since it gives fewer forks and cheaper folds. Correctness doesn't depend on it.
+
+### 4. Ops carry facts, not reads (option C)
+
+A write to a `one` attribute asserts the new value and needs no old value, because decision 1 hides what it replaced. Read-derived fields (`oldContentHash`, "retract the status I saw") become optional provenance that the fold doesn't consume. That removes the stale-read class, whatever forks happen. This is the first concrete step on ADR 0068 decision 5's exit (TRL-108 finding 3), and it is the amendment to 0068: projections may stop emitting read-derived retracts for declared `one` attributes without a lockstep migration, because the fold no longer needs them.
+
+### 5. Conflicts are surfaced, not hidden
+
+Per `one` slot a reader can see its *heads*: writes no later write observed. A head the resolved state contradicts is a loser, and a slot with losers is a conflict. Readers get the value plus the writes it overrode, and any write that observed every head resolves the conflict.
+
+- **Two forks writing the same value are not a conflict.** A re-ingest asserts `type: FileNode` twice.
+- **A delete of `a` beside a rename to `b` is not a conflict.** Both drop `a`.
+- **A delete racing a re-add of the same value is a conflict,** and the later stamp wins. All 55 real cases go to the delete.
+
+`trellis issue show` and the operator views render losers next to the value (TRL-215 shows `in_progress over {queue}`) instead of choosing silently.
+
+### 6. Deleting an entity is one decision
+
+An entity tombstone hides every cell of the entity stamped before it, including attributes the deleting code never names (TRL-525). A later write re-creates the entity. A concurrent write stamped after the delete keeps the entity alive and is reported as a *revive*, not left as a silent half-entity. Deleting needs authority over every attribute the entity has live (ADR 0070), so a tombstone can't be used to delete what the author couldn't retract.
+
+### 7. History is not rewritten
+
+Existing ops stay as they are: signatures cover `previousHash`. Readers fold the existing `previousHash` tree with the derived HLC. The 954 conflicts it holds are surfaced under decision 5, and nothing is repaired by appending fabricated causality.
+
+- **Lane promote keeps its order semantics.** A promoted op is a new write on integration, and the HLC already places it after its integration parent. Folding the 22 recoverable promoted ops at their original lane time gives a byte-identical state.
+- **What promote loses is provenance:** the author's time and signature, now gone for 1,554 ops. New promoted ops carry their source op's hash inside the hashed payload. The unhashed envelope `laneId` (TRL-102) can't carry it.
+
+## Replay under the chosen semantics (KRN-521, criterion 3)
+
+Folding the current journal under decisions 1, 2, 6 and 7: HLC, recorded `previousHash` causality, and an entity delete per `vcs:fileDelete`. This is `cargo run --release --bin tree` in `lab/research/nomic-core`, policy `hlc+del`.
+
+| Against today's reads (file order) | |
+| --- | --- |
+| `(e, a)` reads compared | 53,182 |
+| Reads that change | **161**, all of them TRL-525 orphans: 51 files × `lastModified`/`size`, 48 `contentHash`, 11 `language`. No status, title or other read changes |
+| Conflicts now visible | 954 (status 52, including TRL-215 and TRL-293) |
+| Delete races | 55, all won by the delete |
+| Files live | 4,298, identical to today. The add-wins alternative would resurrect 23, all gone from disk |
+| Tombstones kept | 22,124, beside 53,185 live triples |
+
+Today's file-order reads differ from the TS store on 5 more reads, all known TS bugs: 4 stale `size` values from position-keeping no-op adds, and TRL-293's `claimedAt`, which `issueClose` retracts only for the latest claim.
+
+## Alternatives considered
+
+| Option | Why not |
+| ------ | ------- |
+| Observed-remove (a concurrent add always wins) | Measured wrong: resurrects 23 files, all gone from disk. Concurrent re-adds here are stale-snapshot noise, and the delete is the truth. |
+| Lamport stamps (trust no clock) | Measured wrong where time matters: keeps the older `lastModified` in 26 of 26 disagreements. |
+| A: re-derive under the append lock | Can't cover the watcher and the hooks' reads, and records causality nobody observed. |
+| Multi-value registers only, no resolution | Readers need *a* value. Surfacing losers beside the winner gives both. |
+| TinyBase `MergeableStore` as the library | Its semantics are adopted here. Its sync would own the stamps, contradicting "Trellis owns semantics, Iroh moves bytes", and it drops writes beyond a clock-skew cap. Kept as the reference implementation. |
+
+## Consequences
+
+### Positive
+
+- **Every replica with the same ops reads the same state,** and that state is defined without reference to file order.
+- **The stale-read class stops at the source,** for any attribute declared `one`.
+- **Conflicts become data an operator can see and resolve,** instead of an accident of arrival order.
+- **Nothing in the existing journal changes,** and only 161 reads move, all of them leaks today's projection already gets wrong.
+
+### Negative / tradeoffs
+
+- **Tombstones are 42% of cells.** Dropping them needs a causal-stability point: a stamp every peer has passed. That's hard with peers that stay offline.
+- **A writer with a fast clock wins concurrent races** until its clock is no longer ahead. The local wait bounds how far ahead it can be, but not by much.
+- **`decompose()` changes** to stop emitting read-derived retracts and to emit entity deletes, so `INTEGRATION_SNAPSHOT_VERSION` must be bumped (TRL-524, TRL-525).
+- **The overloaded `status` attribute** (Issue, Criterion, AgentLane, TestRun) can't be declared `one` with one vocabulary until per-type declarations land (KRN-522, ADR 0069).
+
+### Follow-ups
+
+- [x] Update `docs/adr/README.md` index
+- [ ] Kernel read path: HLC-ordered fold over the recorded tree, with `losers` exposed to `issue show` and the operator views
+- [ ] Writers mint v2 ops with `parents[]` = observed heads
+- [ ] Declared cardinality on attribute entities. Decompose stops emitting read-derived retracts for declared `one` attributes
+- [ ] Entity tombstone in decompose and the store (TRL-525 option b)
+- [ ] Promoted ops carry their source op hash in the hashed payload
+- [ ] Snapshot keyed on (tail, projection fingerprint), saved only from a full fold (TRL-524)
+- [ ] Tombstone compaction: define causal stability
+
+## Addenda
+
+<!-- Append dated notes here. Do not rewrite accepted decision text above. -->
