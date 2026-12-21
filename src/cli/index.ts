@@ -119,6 +119,7 @@ import {
   type QuotaView,
 } from '../presence/quota.js';
 import { buildWip, noteEntityAttrs, cycleAttrs } from '../operator/wip.js';
+import { readDecisions, decisionDependents } from '../operator/decisions.js';
 import { buildCadence, type CadenceSignal } from '../operator/cadence.js';
 import { requireDestructiveConfirm } from '../vcs/destructive-guard.js';
 import { registerLaneCommands } from './lane.js';
@@ -5193,7 +5194,7 @@ program
         console.error(chalk.red('trellis wip requires a Trellis VCS repo'));
         process.exit(1);
       }
-      const { active, paused, queued, shipped, next, cycles, notes } = buildWip(
+      const { active, paused, queued, shipped, next, blocked, cycles, notes } = buildWip(
         engine,
         { days, limit },
       );
@@ -5201,7 +5202,7 @@ program
       if (opts.json) {
         console.log(
           JSON.stringify(
-            { active, paused, queued, shipped, next, cycles, notes },
+            { active, paused, queued, shipped, next, blocked, cycles, notes },
             null,
             2,
           ),
@@ -5236,6 +5237,23 @@ program
       shipped.slice(0, limit).forEach((i) => console.log(line(i)));
       console.log(chalk.bold(`\nNext (${next.length})`));
       next.forEach((i) => console.log(line(i)));
+      if (blocked.length) {
+        // Surfaced, not hidden (ADR 0070 d3). A blocker that is closed means
+        // nothing actually holds the item, so it reads as ready rather than
+        // as a wall.
+        console.log(chalk.bold(`\nBlocked (${blocked.length})`));
+        for (const b of blocked) {
+          const why = b.blockers
+            .map((x) =>
+              x.isOpen
+                ? `${chalk.cyan(x.id)}${x.status ? chalk.dim(` ${x.status}`) : ''}`
+                : chalk.dim(`${x.id} ${x.status ?? 'missing'} (clear)`),
+            )
+            .join(', ');
+          const flag = b.stale ? chalk.green(' [unblocked: blocker closed]') : '';
+          console.log(`${line(b.issue)}${chalk.dim(' <- ')}${why}${flag}`);
+        }
+      }
       if (cycles.length) {
         console.log(chalk.bold(`\nCycles (${cycles.length})`));
         for (const c of cycles.slice(0, limit)) {
@@ -5279,6 +5297,228 @@ function rootedCounts(engine: any): Record<string, number> {
   }
   return counts;
 }
+
+const adrCmd = program
+  .command('adr')
+  .description('Decisions (ADRs) as data — status, dependencies, and what they unblock (ADR 0070)');
+
+adrCmd
+  .command('list')
+  .description('List decisions with status, newest first, and how many depend on each')
+  .option('-s, --status <status>', 'Filter by status: proposed, accepted, superseded')
+  .option('-n, --limit <n>', 'Max rows', parseInt as any)
+  .option('--json', 'Emit machine-readable JSON (no color)')
+  .option('-p, --path <path>', 'Repository path', '.')
+  .action((opts) => {
+    const root = resolveRepoRoot(opts.path);
+    let decisions = readDecisions(root);
+    if (opts.status) {
+      const want = String(opts.status).toLowerCase();
+      decisions = decisions.filter((d) => d.status === want);
+    }
+    if (opts.limit) decisions = decisions.slice(0, opts.limit);
+
+    if (opts.json) {
+      const all = readDecisions(root);
+      console.log(JSON.stringify(decisions.map((d) => ({ ...d, ...decisionDependents(all, d.number) })), null, 2));
+      return;
+    }
+
+    if (!decisions.length) {
+      console.log(chalk.dim('No ADRs found under docs/adr.'));
+      return;
+    }
+
+    const all = readDecisions(root);
+    const color = (s: string) =>
+      s === 'proposed' ? chalk.yellow(s)
+        : s === 'accepted' ? chalk.green(s)
+        : s === 'superseded' ? chalk.dim(s)
+        : chalk.red(s);
+    console.log(chalk.bold('Decisions\n'));
+    for (const d of decisions) {
+      const { dependedOnBy } = decisionDependents(all, d.number);
+      const deps = dependedOnBy.length
+        ? chalk.cyan(` <-${dependedOnBy.length}`)
+        : '';
+      console.log(
+        `  ${chalk.cyan(d.number)} ${color(d.status).padEnd(12)} ${d.title}${deps}`,
+      );
+    }
+    const proposed = all.filter((d) => d.status === 'proposed');
+    const waiting = proposed.filter((d) => decisionDependents(all, d.number).dependedOnBy.length > 0);
+    if (waiting.length) {
+      console.log(
+        chalk.yellow(
+          `\n${waiting.length} proposed decision${waiting.length === 1 ? '' : 's'} have decisions waiting on ${waiting.length === 1 ? 'it' : 'them'}:`,
+        ),
+      );
+      for (const d of waiting) {
+        const { dependedOnBy } = decisionDependents(all, d.number);
+        console.log(`  ${chalk.cyan(d.number)} unblocks ${dependedOnBy.map((n) => chalk.cyan(n)).join(', ')}`);
+      }
+    }
+  });
+
+adrCmd
+  .command('show')
+  .description('One decision: status, dependencies, and what it unblocks')
+  .argument('<number>', 'ADR number, e.g. 0070')
+  .option('--json', 'Emit machine-readable JSON (no color)')
+  .option('-p, --path <path>', 'Repository path', '.')
+  .action((number, opts) => {
+    const root = resolveRepoRoot(opts.path);
+    const all = readDecisions(root);
+    const want = String(number).padStart(4, '0');
+    const d = all.find((x) => x.number === want) ?? all.find((x) => x.number === String(number));
+    if (!d) {
+      console.error(chalk.red(`No ADR ${number} under docs/adr.`));
+      process.exitCode = 1;
+      return;
+    }
+    const rel = decisionDependents(all, d.number);
+    if (opts.json) {
+      console.log(JSON.stringify({ ...d, ...rel }, null, 2));
+      return;
+    }
+    const titleOf = (n: string) => all.find((x) => x.number === n)?.title ?? '(missing)';
+    console.log(chalk.bold(`${d.number}: ${d.title}\n`));
+    console.log(`  Status:    ${d.status}`);
+    if (d.date) console.log(`  Date:      ${d.date}`);
+    console.log(`  File:      ${d.relPath}`);
+    if (d.dependsOn.length) {
+      console.log(`  Depends on:`);
+      for (const n of d.dependsOn) {
+        const dep = all.find((x) => x.number === n);
+        console.log(`    ${chalk.cyan(n)} ${dep ? chalk.dim(`(${dep.status})`) : chalk.red('(missing)')} ${titleOf(n)}`);
+      }
+    }
+    if (rel.dependedOnBy.length) {
+      console.log(`  Depended on by:`);
+      for (const n of rel.dependedOnBy) {
+        const dep = all.find((x) => x.number === n);
+        console.log(`    ${chalk.cyan(n)} ${dep ? chalk.dim(`(${dep.status})`) : ''} ${titleOf(n)}`);
+      }
+    }
+    if (d.supersedes.length) console.log(`  Supersedes: ${d.supersedes.join(', ')}`);
+    if (rel.supersededBy) console.log(`  Superseded by: ${rel.supersededBy}`);
+    if (d.amends.length) console.log(`  Amends:    ${d.amends.join(', ')}`);
+  });
+
+adrCmd
+  .command('sync')
+  .description('Create or update a decision entity per ADR file, so graph edges exist (idempotent)')
+  .option('--dry-run', 'Report what would change without writing')
+  .option('--json', 'Emit machine-readable JSON (no color)')
+  .option('-p, --path <path>', 'Repository path', '.')
+  .action(async (opts) => {
+    const root = resolveRepoRoot(opts.path);
+    const decisions = readDecisions(root);
+    if (!decisions.length) {
+      console.error(chalk.red('No ADRs found under docs/adr.'));
+      process.exitCode = 1;
+      return;
+    }
+
+    await withGraphStore(root, async ({ mode, engine, kernel }) => {
+      const vcs = mode === 'vcs' && engine;
+      const records = vcs
+        ? engine.listStoreEntities('Decision', undefined, { includeVcs: true })
+        : kernel!.listEntities('Decision');
+      const existing = new Map<string, Record<string, unknown>>(
+        records.map((r: any) => [r.id, Object.fromEntries((r.facts ?? []).map((f: any) => [f.a, f.v]))]),
+      );
+      const store = vcs ? engine.getEavStore() : kernel!.getStore();
+      const linksOf = (id: string, attr: string): Set<string> =>
+        new Set(store.getLinksByEntityAndAttribute(id, attr).map((l: any) => l.e2));
+
+      let created = 0;
+      let updated = 0;
+      let unchanged = 0;
+      let linksAdded = 0;
+      let linksRemoved = 0;
+      const report: Array<{ id: string; action: string; changed?: string[] }> = [];
+
+      for (const d of decisions) {
+        // ADR-shaped facts only. The tool-trace fields `decisionRecord` writes
+        // (toolName, toolInput, ok, ...) are deliberately absent: an ADR and a
+        // tool trace share a type but not a shape, and inventing empty tool
+        // fields would make the two indistinguishable.
+        const attrs: Record<string, any> = {
+          number: d.number,
+          title: d.title,
+          status: d.status,
+          source: 'adr',
+          adrPath: d.relPath,
+        };
+        if (d.date) attrs.date = d.date;
+
+        // Reconcile, don't replay: write only what differs, so a re-run on an
+        // unchanged repo appends no ops. Links are a multiset in the store, so
+        // re-adding an existing edge would duplicate it.
+        const current = existing.get(d.id);
+        const changed = current
+          ? Object.keys(attrs).filter((k) => current[k] !== attrs[k])
+          : Object.keys(attrs);
+        const action = !current ? 'create' : changed.length ? 'update' : 'unchanged';
+
+        const edges: Array<[string, string[]]> = [
+          ['dependsOn', d.dependsOn],
+          ['supersedes', d.supersedes],
+        ];
+        const toAdd: Array<[string, string]> = [];
+        const toRemove: Array<[string, string]> = [];
+        for (const [attr, nums] of edges) {
+          const want = new Set(nums.map((n) => `decision:${n}`));
+          const have = current ? linksOf(d.id, attr) : new Set<string>();
+          for (const t of want) if (!have.has(t)) toAdd.push([attr, t]);
+          for (const t of have) if (!want.has(t)) toRemove.push([attr, t]);
+        }
+
+        if (action === 'create') created++;
+        else if (action === 'update') updated++;
+        else unchanged++;
+        linksAdded += toAdd.length;
+        linksRemoved += toRemove.length;
+        if (action !== 'unchanged' || toAdd.length || toRemove.length) {
+          report.push({ id: d.id, action, ...(action === 'update' ? { changed } : {}) });
+        }
+        if (opts.dryRun) continue;
+
+        const patch = Object.fromEntries(changed.map((k) => [k, attrs[k]]));
+        if (vcs) {
+          if (action === 'create') await engine.createStoreEntity(d.id, 'Decision', attrs);
+          else if (action === 'update') await engine.updateStoreEntity(d.id, patch);
+          for (const [attr, t] of toAdd) await engine.addStoreLink(d.id, attr, t);
+          for (const [attr, t] of toRemove) await engine.removeStoreLink(d.id, attr, t);
+        } else {
+          if (action === 'create') await kernel!.createEntity(d.id, 'Decision', attrs);
+          else if (action === 'update') await kernel!.updateEntity(d.id, patch);
+          for (const [attr, t] of toAdd) await kernel!.addLink(d.id, attr, t);
+          for (const [attr, t] of toRemove) await kernel!.removeLink(d.id, attr, t);
+        }
+      }
+
+      if (opts.json) {
+        console.log(
+          JSON.stringify(
+            { created, updated, unchanged, linksAdded, linksRemoved, total: decisions.length, report },
+            null,
+            2,
+          ),
+        );
+        return;
+      }
+      const verb = opts.dryRun ? 'would ' : '';
+      console.log(
+        `${chalk.green('✓')} ${verb}create ${created}, ${verb}update ${updated}, unchanged ${unchanged} of ${decisions.length} decisions; ` +
+          `links ${verb}added ${linksAdded}, ${verb}removed ${linksRemoved}`,
+      );
+      if (opts.dryRun) {
+        console.log(chalk.dim('  (dry run: nothing written)'));
+      }
+    });
+  });
 
 const telosCmd = program
   .command('telos')

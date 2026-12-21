@@ -62,6 +62,7 @@ Desk issue: **TRL-35** (W0), **TRL-36** (W1). Plan:
 | [0066](./0066-agent-quota-availability.md) | Agent quota availability | Derived, read-only `quota` view on the liveness census: raw facts in heartbeats + local caches, state/countdown computed at read time; `trellis agents --quota` filters "who is out and when they are back" (proposed) |
 | [0068](./0068-substrate-schema-boundary.md) | The substrate schema boundary | Substrate = domain-agnostic coordination; VCS domain schema is a first-party app; entities are fileless (no graph-to-file mirror); files-to-entities is a derived read projection; `decompose()` stays consensus-critical until sync ships facts, not intent (proposed) |
 | [0069](./0069-declared-vocabularies.md) | Declared vocabularies | Enum-shaped fields take their values from lexicons (`extends: { "Type.field": [...] }`); built-ins are the `trellis` lexicon; undeclared values fail closed; first consumer `Device.kind` (proposed) |
+| [0070](./0070-amendment-and-decisions-as-graph-entities.md) | Amendment; decisions as graph entities | Amendment is owner-signed; a vocabulary declares open vs closed and reopening is the highest-authority act; a decision is a `Decision` entity with the markdown as its projection; work-to-decision dependency is `blockedBy`, and `issue show` / `wip` must render it; bootstrap seam stated (proposed) |
 
 ### Product / explorer shell
 
