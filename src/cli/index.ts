@@ -97,7 +97,7 @@ import { onboardFirstRun } from './onboarding.js';
 import { cliVersion, findRepoRoot, resolveRepoRoot } from './repo-path.js';
 import { createOntologyRegistry } from './load-repo-ontologies.js';
 import { handleCliError } from './errors.js';
-import { applyInitIndexGate } from '../vcs/init-storage-guard.js';
+import { applyInitIndexGate, isHomePath } from '../vcs/init-storage-guard.js';
 import {
   clearHeartbeat,
   readPresence,
@@ -187,6 +187,7 @@ async function runInit(
     indexWorkspace?: boolean;
     explicitIndexWorkspace?: boolean;
     identity?: 'new' | 'existing' | 'skip';
+    forceHome?: boolean;
   } = {},
 ): Promise<{
   selectedIdes: string[];
@@ -196,6 +197,12 @@ async function runInit(
   filesIndexed: number;
   indexWorkspace: boolean;
 }> {
+  if (isHomePath(rootPath) && !opts.forceHome) {
+    throw new Error(
+      'Refusing to initialize a Trellis repository at $HOME (pass --force-home to override)',
+    );
+  }
+
   const isInteractive =
     opts.interactive !== false &&
     process.stdout.isTTY &&
@@ -533,9 +540,17 @@ program
     '--identity <identity>',
     'First-run onboarding: new (create identity), existing (pair a device), skip (stay anonymous)',
   )
+  .option('--force-home', 'Allow initializing a Trellis repository at $HOME')
   .action(async (opts) => {
     try {
       const rootPath = resolve(opts.path);
+      if (isHomePath(rootPath) && !opts.forceHome) {
+        console.error(chalk.red('Refusing to initialize a Trellis repository at $HOME.'));
+        console.error(
+          chalk.dim('  Pick a project directory, or pass --force-home to override.'),
+        );
+        process.exit(1);
+      }
       const indexWorkspace =
         opts.minimal || opts.index === false
           ? false
@@ -601,6 +616,7 @@ program
         indexWorkspace: indexWorkspace ?? false,
         explicitIndexWorkspace: opts.indexWorkspace === true,
         identity: opts.identity,
+        forceHome: opts.forceHome === true,
       });
 
       console.log(chalk.green('✓ Initialized Trellis repository'));
@@ -1281,8 +1297,16 @@ gitCmd
     'Abort with exit code 2 after this many ms (0 = no deadline)',
     '120000',
   )
+  .option('--force-home', 'Allow journaling $HOME')
   .action(async (opts) => {
     const rootPath = resolveRepoRoot(opts.path);
+    if (isHomePath(rootPath) && !opts.forceHome) {
+      console.error(chalk.red('Refusing to journal $HOME.'));
+      console.error(
+        chalk.dim('  Pass a project root, or use --force-home to override.'),
+      );
+      process.exit(1);
+    }
     const emit = (payload: Record<string, unknown>, text: string) => {
       if (opts.json) console.log(JSON.stringify(payload));
       else console.error(chalk.dim(text));
