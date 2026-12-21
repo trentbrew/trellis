@@ -4,6 +4,10 @@ Notable changes by release date and version. See
 [trellis.computer/changelog](https://trellis.computer/changelog) for the public
 site copy.
 
+## trellis [4.3.3] — 2026-12-21
+
+- **fix(cli)** pin turtlecode package in studio npx fallback (`f0e155a`)
+
 ## trellis [4.3.1] — 2026-12-21
 
 4.3.0 was tagged but never published: `npm publish` runs the full Node test
