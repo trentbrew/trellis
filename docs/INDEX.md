@@ -74,6 +74,7 @@
 | ADR 0066: Agent quota availability; "who is out of usage, and when are they back" | draft | [adr/0066-agent-quota-availability.md](./adr/0066-agent-quota-availability.md) |
 | ADR 0067: SQLite-backed materialized fact store for low-RAM hub hosting | draft | [adr/0067-sqlite-backed-materialized-store.md](./adr/0067-sqlite-backed-materialized-store.md) |
 | ADR 0068: The substrate schema boundary | proposed | [adr/0068-substrate-schema-boundary.md](./adr/0068-substrate-schema-boundary.md) |
+| ADR 0069: Declared vocabularies; lexicons extend enum-shaped fields without engine patches | proposed | [adr/0069-declared-vocabularies.md](./adr/0069-declared-vocabularies.md) |
 | Architecture Decision Records; Agent Lanes | draft | [adr/README.md](./adr/README.md) |
 ## Design Artifacts
 

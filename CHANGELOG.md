@@ -4,6 +4,16 @@ Notable changes by release date and version. See
 [trellis.computer/changelog](https://trellis.computer/changelog) for the public
 site copy.
 
+## trellis [Unreleased] — 2026-12-20
+
+- **feat(identity)** — device kinds come from lexicons ([ADR 0069](docs/adr/0069-declared-vocabularies.md)).
+  `trellis pair provision --kind vm` works once a bundle under `~/.trellis/lexicons`
+  (or `TRELLIS_LEXICON_PATH`) declares `"extends": { "Device.kind": ["vm"] }`.
+  Undeclared kinds still fail, now in the library as well as the CLI (provision,
+  register, join, approve). New `trellis lexicon list` / `trellis lexicon values`.
+- **fix(cli)** — `trellis init` and `trellis git journal catch-up` refuse `$HOME`;
+  `--force-home` overrides.
+
 ## trellis [Unreleased] — 2026-12-03
 
 **Snapshot growth is bounded, and three kernel-visible behaviours changed.** If

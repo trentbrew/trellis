@@ -77,12 +77,19 @@ import {
   listDevices,
   revokeDevice,
   provisionDevice,
+  assertDeviceKind,
   writeSecretFile,
   deviceFingerprint,
   decodePayload,
   renderPairingQr,
   JOIN_PREFIX,
 } from '../identity/index.js';
+import {
+  loadLexicons,
+  lexiconSearchDirs,
+  vocabulary,
+  vocabularyTargets,
+} from '../lexicon/vocabulary.js';
 import {
   loadProfile,
   saveProfile,
@@ -3564,6 +3571,59 @@ program
   });
 
 // ---------------------------------------------------------------------------
+// trellis lexicon — declared vocabularies (ADR 0069)
+// ---------------------------------------------------------------------------
+
+const lexiconCmd = program
+  .command('lexicon')
+  .description('Lexicon bundles and the vocabularies they declare (ADR 0069)');
+
+lexiconCmd
+  .command('list')
+  .description('List loaded lexicons, where each came from, and any that failed to load')
+  .option('--json', 'Emit machine-readable JSON')
+  .action((opts) => {
+    const { lexicons, errors } = loadLexicons();
+    if (opts.json) {
+      console.log(JSON.stringify({
+        searchDirs: lexiconSearchDirs(),
+        lexicons: lexicons.map((l) => ({ id: l.manifest.id, version: l.manifest.version, source: l.source, extends: l.manifest.extends ?? {} })),
+        errors,
+      }));
+      return;
+    }
+    console.log(chalk.dim(`Search: ${lexiconSearchDirs().join(', ')}`));
+    for (const l of lexicons) {
+      const name = l.manifest.version ? `${l.manifest.id}@${l.manifest.version}` : l.manifest.id;
+      const targets = Object.keys(l.manifest.extends ?? {});
+      console.log(`  ${chalk.bold(name)}  ${chalk.dim(l.source)}${targets.length ? `  extends ${targets.join(', ')}` : ''}`);
+    }
+    for (const e of errors) console.error(chalk.yellow(`  ⚠ ${e.source}: ${e.message}`));
+    if (errors.length) process.exitCode = 1;
+  });
+
+lexiconCmd
+  .command('values')
+  .description('Declared values for a Type.field (e.g. Device.kind), with the lexicons that declare each')
+  .argument('[target]', 'Type.field; omit to list every target')
+  .option('--json', 'Emit machine-readable JSON')
+  .action((target: string | undefined, opts) => {
+    const { lexicons, errors } = loadLexicons();
+    const targets = target ? [target] : vocabularyTargets(lexicons);
+    const vocabs = targets.map((t) => vocabulary(t, lexicons));
+    if (opts.json) {
+      console.log(JSON.stringify(target ? { ...vocabs[0], errors } : { vocabularies: vocabs, errors }));
+      return;
+    }
+    for (const v of vocabs) {
+      console.log(chalk.bold(v.target));
+      if (!v.values.length) console.log(chalk.dim('  (no lexicon declares values)'));
+      for (const value of v.values) console.log(`  ${value}  ${chalk.dim(v.declaredBy[value].join(', '))}`);
+    }
+    for (const e of errors) console.error(chalk.yellow(`⚠ ${e.source}: ${e.message}`));
+  });
+
+// ---------------------------------------------------------------------------
 // trellis pair
 // ---------------------------------------------------------------------------
 
@@ -3607,7 +3667,7 @@ program
   )
   .option('-p, --path <path>', 'Repository path', '.')
   .option('--label <label>', 'Device label (join)')
-  .option('--kind <kind>', 'Device kind (join, provision): desktop, cli, cloud-sprite, sandbox')
+  .option('--kind <kind>', 'Device kind (join, provision): one a lexicon declares for Device.kind; see `trellis lexicon values Device.kind`')
   .option('--public-key <key>', 'Device public key, base64 SPKI DER Ed25519 (provision)')
   .option('--device-id <id>', 'Device id to assign, dev_… (provision; default random)')
   .option('--expires <iso>', 'Authorization expiry, ISO 8601 (provision)')
@@ -3665,7 +3725,7 @@ program
         }
         const { payload: out, local } = pairJoin(trellisDir, payload, {
           deviceLabel: opts.label,
-          kind: opts.kind as any,
+          kind: opts.kind,
           transport: opts.transport as any,
         });
         console.log(
@@ -3817,9 +3877,10 @@ program
           );
           process.exit(1);
         }
-        const kinds = ['desktop', 'cli', 'cloud-sprite', 'sandbox'];
-        if (opts.kind && !kinds.includes(opts.kind)) {
-          console.error(chalk.red(`Unknown device kind: ${opts.kind} (${kinds.join(', ')})`));
+        try {
+          assertDeviceKind(opts.kind);
+        } catch (err) {
+          console.error(chalk.red(err instanceof Error ? err.message : String(err)));
           process.exit(1);
         }
         try {
@@ -3827,7 +3888,7 @@ program
             devicePublicKey: opts.publicKey,
             deviceId: opts.deviceId,
             deviceLabel: opts.label,
-            kind: opts.kind as any,
+            kind: opts.kind,
             transport: opts.transport as any,
             expiresAt: opts.expires,
           });
