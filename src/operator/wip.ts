@@ -34,8 +34,21 @@ export interface WipSnapshot {
   queued: any[];
   shipped: any[];
   next: any[];
+  /** Blocked work, with its blocker resolved. Never omitted (ADR 0070 d3). */
+  blocked: BlockedItem[];
   cycles: Array<Record<string, any>>;
   notes: Array<Record<string, any>>;
+}
+
+/**
+ * A blocked issue and why. `blockerStatus` is what makes the section useful:
+ * a blocked-by-closed item is not waiting on anyone, it is ready to start.
+ */
+export interface BlockedItem {
+  issue: any;
+  blockers: Array<{ id: string; status?: string; title?: string; isOpen: boolean }>;
+  /** Every blocker is closed: nothing actually holds this. */
+  stale: boolean;
 }
 
 export interface WipOptions {
@@ -79,6 +92,36 @@ export function buildWip(engine: OperatorEngine, opts: WipOptions = {}): WipSnap
         (rank[a.priority ?? 'medium'] ?? 9) - (rank[b.priority ?? 'medium'] ?? 9),
     )
     .slice(0, limit);
+
+  // Blocked work, resolved against the blocker's own status (ADR 0070 d3).
+  // Filtering these out of `next` is right; dropping them from the snapshot is
+  // not, because a blocked issue a person cannot see is indistinguishable from
+  // an issue that does not exist.
+  const byId = new Map<string, any>(all.map((i) => [i.id, i]));
+  const closedStatus = new Set(['closed']);
+  const blocked: BlockedItem[] = all
+    .filter((i) => i.status !== 'closed' && ((i as any).isBlocked || ((i as any).blockedBy?.length ?? 0) > 0))
+    .map((i) => {
+      const ids: string[] = (i as any).blockedBy ?? [];
+      const blockers = ids.map((id) => {
+        const b = byId.get(id);
+        return {
+          id,
+          status: b?.status,
+          title: b?.title,
+          isOpen: !b || !closedStatus.has(b.status),
+        };
+      });
+      // A blocker that no longer exists cannot be verified as open, so it
+      // counts as open: fail toward showing the dependency, not hiding it.
+      return { issue: i, blockers, stale: blockers.length > 0 && blockers.every((b) => !b.isOpen) };
+    })
+    .sort((a, b) => {
+      const pa = rank[a.issue.priority ?? 'medium'] ?? 9;
+      const pb = rank[b.issue.priority ?? 'medium'] ?? 9;
+      if (pa !== pb) return pa - pb;
+      return String(a.issue.id).localeCompare(String(b.issue.id));
+    });
   const notes = engine
     .listStoreEntities('Note')
     .map((r) => ({ id: r.id, ...noteEntityAttrs(r) }) as Record<string, any>)
@@ -103,5 +146,5 @@ export function buildWip(engine: OperatorEngine, opts: WipOptions = {}): WipSnap
       return at - bt;
     });
 
-  return { active, paused, queued, shipped, next, cycles, notes };
+  return { active, paused, queued, shipped, next, blocked, cycles, notes };
 }

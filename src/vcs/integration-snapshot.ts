@@ -41,8 +41,13 @@ export const INTEGRATION_SNAPSHOT_FILE = 'integration-snapshot.json';
  * for op preimages, applied to derived state.
  *
  * 2 — ADR 0026: `issueType` on issues.
+ * 3 — 0d3fa70: `durationMs`, `ok`, `queryShape`, `resultBytes` on decision
+ *     traces (TRL-524; shipped without a bump, so v2 snapshots built before
+ *     it never show those facts).
+ * 4 — TRL-525: `vcs:fileDelete` tombstones the whole file entity, so a
+ *     deleted file keeps no `size`, `lastModified` or `language`.
  */
-export const INTEGRATION_SNAPSHOT_VERSION = 2;
+export const INTEGRATION_SNAPSHOT_VERSION = 4;
 
 export interface PersistedIntegrationSnapshot {
   version: typeof INTEGRATION_SNAPSHOT_VERSION;

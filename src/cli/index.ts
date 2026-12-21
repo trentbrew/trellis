@@ -77,12 +77,19 @@ import {
   listDevices,
   revokeDevice,
   provisionDevice,
+  assertDeviceKind,
   writeSecretFile,
   deviceFingerprint,
   decodePayload,
   renderPairingQr,
   JOIN_PREFIX,
 } from '../identity/index.js';
+import {
+  loadLexicons,
+  lexiconSearchDirs,
+  vocabulary,
+  vocabularyTargets,
+} from '../lexicon/vocabulary.js';
 import {
   loadProfile,
   saveProfile,
@@ -97,7 +104,7 @@ import { onboardFirstRun } from './onboarding.js';
 import { cliVersion, findRepoRoot, resolveRepoRoot } from './repo-path.js';
 import { createOntologyRegistry } from './load-repo-ontologies.js';
 import { handleCliError } from './errors.js';
-import { applyInitIndexGate } from '../vcs/init-storage-guard.js';
+import { applyInitIndexGate, isHomePath } from '../vcs/init-storage-guard.js';
 import {
   clearHeartbeat,
   readPresence,
@@ -112,6 +119,8 @@ import {
   type QuotaView,
 } from '../presence/quota.js';
 import { buildWip, noteEntityAttrs, cycleAttrs } from '../operator/wip.js';
+import { readDecisions, decisionDependents } from '../operator/decisions.js';
+import { entityConflicts } from '../vcs/causal-fold.js';
 import { buildCadence, type CadenceSignal } from '../operator/cadence.js';
 import { requireDestructiveConfirm } from '../vcs/destructive-guard.js';
 import { registerLaneCommands } from './lane.js';
@@ -187,6 +196,7 @@ async function runInit(
     indexWorkspace?: boolean;
     explicitIndexWorkspace?: boolean;
     identity?: 'new' | 'existing' | 'skip';
+    forceHome?: boolean;
   } = {},
 ): Promise<{
   selectedIdes: string[];
@@ -196,6 +206,12 @@ async function runInit(
   filesIndexed: number;
   indexWorkspace: boolean;
 }> {
+  if (isHomePath(rootPath) && !opts.forceHome) {
+    throw new Error(
+      'Refusing to initialize a Trellis repository at $HOME (pass --force-home to override)',
+    );
+  }
+
   const isInteractive =
     opts.interactive !== false &&
     process.stdout.isTTY &&
@@ -533,9 +549,17 @@ program
     '--identity <identity>',
     'First-run onboarding: new (create identity), existing (pair a device), skip (stay anonymous)',
   )
+  .option('--force-home', 'Allow initializing a Trellis repository at $HOME')
   .action(async (opts) => {
     try {
       const rootPath = resolve(opts.path);
+      if (isHomePath(rootPath) && !opts.forceHome) {
+        console.error(chalk.red('Refusing to initialize a Trellis repository at $HOME.'));
+        console.error(
+          chalk.dim('  Pick a project directory, or pass --force-home to override.'),
+        );
+        process.exit(1);
+      }
       const indexWorkspace =
         opts.minimal || opts.index === false
           ? false
@@ -601,6 +625,7 @@ program
         indexWorkspace: indexWorkspace ?? false,
         explicitIndexWorkspace: opts.indexWorkspace === true,
         identity: opts.identity,
+        forceHome: opts.forceHome === true,
       });
 
       console.log(chalk.green('✓ Initialized Trellis repository'));
@@ -1281,8 +1306,16 @@ gitCmd
     'Abort with exit code 2 after this many ms (0 = no deadline)',
     '120000',
   )
+  .option('--force-home', 'Allow journaling $HOME')
   .action(async (opts) => {
     const rootPath = resolveRepoRoot(opts.path);
+    if (isHomePath(rootPath) && !opts.forceHome) {
+      console.error(chalk.red('Refusing to journal $HOME.'));
+      console.error(
+        chalk.dim('  Pass a project root, or use --force-home to override.'),
+      );
+      process.exit(1);
+    }
     const emit = (payload: Record<string, unknown>, text: string) => {
       if (opts.json) console.log(JSON.stringify(payload));
       else console.error(chalk.dim(text));
@@ -2455,6 +2488,33 @@ issueCmd
 
     console.log(formatIssue(issue, { style: chalk }).join('\n'));
 
+    // Writes that file order hides (ADR 0071 decision 5): concurrent writes the
+    // causal fold resolved against. Read-only; nothing here changes state.
+    const conflicts = entityConflicts(engine.getOps(), `issue:${issue.id}`);
+    if (conflicts.length) {
+      const clip = (v: unknown) => {
+        const t = String(v).replace(/\s+/g, ' ');
+        return t.length > 60 ? `${t.slice(0, 57)}...` : t;
+      };
+      console.log(chalk.yellow(`\n  Concurrent writes (${conflicts.length}, ADR 0071):`));
+      const width = Math.max(...conflicts.map((c) => c.a.length));
+      for (const c of conflicts) {
+        const shown = (issue as any)[c.a];
+        const differs = shown !== undefined && c.value !== undefined && String(shown) !== String(c.value);
+        console.log(
+          `    ${chalk.bold(c.a.padEnd(width))} ${c.value === undefined ? chalk.dim('(none)') : clip(c.value)}` +
+            (differs ? chalk.red(`  [file order shows ${clip(shown)}]`) : ''),
+        );
+        for (const l of c.losers) {
+          const what = l.assert ? clip(l.value) : `retract ${clip(l.value)}`;
+          const when = l.timestamp ? l.timestamp.replace('T', ' ').slice(0, 16) : '';
+          console.log(
+            chalk.dim(`      over ${what}  (${[l.agentId, when, l.op.slice(11, 19)].filter(Boolean).join(', ')})`),
+          );
+        }
+      }
+    }
+
     if (!issueDocExists(rootPath, issue.id)) {
       console.log(
         chalk.dim(
@@ -3540,6 +3600,59 @@ program
   });
 
 // ---------------------------------------------------------------------------
+// trellis lexicon — declared vocabularies (ADR 0069)
+// ---------------------------------------------------------------------------
+
+const lexiconCmd = program
+  .command('lexicon')
+  .description('Lexicon bundles and the vocabularies they declare (ADR 0069)');
+
+lexiconCmd
+  .command('list')
+  .description('List loaded lexicons, where each came from, and any that failed to load')
+  .option('--json', 'Emit machine-readable JSON')
+  .action((opts) => {
+    const { lexicons, errors } = loadLexicons();
+    if (opts.json) {
+      console.log(JSON.stringify({
+        searchDirs: lexiconSearchDirs(),
+        lexicons: lexicons.map((l) => ({ id: l.manifest.id, version: l.manifest.version, source: l.source, extends: l.manifest.extends ?? {} })),
+        errors,
+      }));
+      return;
+    }
+    console.log(chalk.dim(`Search: ${lexiconSearchDirs().join(', ')}`));
+    for (const l of lexicons) {
+      const name = l.manifest.version ? `${l.manifest.id}@${l.manifest.version}` : l.manifest.id;
+      const targets = Object.keys(l.manifest.extends ?? {});
+      console.log(`  ${chalk.bold(name)}  ${chalk.dim(l.source)}${targets.length ? `  extends ${targets.join(', ')}` : ''}`);
+    }
+    for (const e of errors) console.error(chalk.yellow(`  ⚠ ${e.source}: ${e.message}`));
+    if (errors.length) process.exitCode = 1;
+  });
+
+lexiconCmd
+  .command('values')
+  .description('Declared values for a Type.field (e.g. Device.kind), with the lexicons that declare each')
+  .argument('[target]', 'Type.field; omit to list every target')
+  .option('--json', 'Emit machine-readable JSON')
+  .action((target: string | undefined, opts) => {
+    const { lexicons, errors } = loadLexicons();
+    const targets = target ? [target] : vocabularyTargets(lexicons);
+    const vocabs = targets.map((t) => vocabulary(t, lexicons));
+    if (opts.json) {
+      console.log(JSON.stringify(target ? { ...vocabs[0], errors } : { vocabularies: vocabs, errors }));
+      return;
+    }
+    for (const v of vocabs) {
+      console.log(chalk.bold(v.target));
+      if (!v.values.length) console.log(chalk.dim('  (no lexicon declares values)'));
+      for (const value of v.values) console.log(`  ${value}  ${chalk.dim(v.declaredBy[value].join(', '))}`);
+    }
+    for (const e of errors) console.error(chalk.yellow(`⚠ ${e.source}: ${e.message}`));
+  });
+
+// ---------------------------------------------------------------------------
 // trellis pair
 // ---------------------------------------------------------------------------
 
@@ -3583,7 +3696,7 @@ program
   )
   .option('-p, --path <path>', 'Repository path', '.')
   .option('--label <label>', 'Device label (join)')
-  .option('--kind <kind>', 'Device kind (join, provision): desktop, cli, cloud-sprite, sandbox')
+  .option('--kind <kind>', 'Device kind (join, provision): one a lexicon declares for Device.kind; see `trellis lexicon values Device.kind`')
   .option('--public-key <key>', 'Device public key, base64 SPKI DER Ed25519 (provision)')
   .option('--device-id <id>', 'Device id to assign, dev_… (provision; default random)')
   .option('--expires <iso>', 'Authorization expiry, ISO 8601 (provision)')
@@ -3641,7 +3754,7 @@ program
         }
         const { payload: out, local } = pairJoin(trellisDir, payload, {
           deviceLabel: opts.label,
-          kind: opts.kind as any,
+          kind: opts.kind,
           transport: opts.transport as any,
         });
         console.log(
@@ -3793,9 +3906,10 @@ program
           );
           process.exit(1);
         }
-        const kinds = ['desktop', 'cli', 'cloud-sprite', 'sandbox'];
-        if (opts.kind && !kinds.includes(opts.kind)) {
-          console.error(chalk.red(`Unknown device kind: ${opts.kind} (${kinds.join(', ')})`));
+        try {
+          assertDeviceKind(opts.kind);
+        } catch (err) {
+          console.error(chalk.red(err instanceof Error ? err.message : String(err)));
           process.exit(1);
         }
         try {
@@ -3803,7 +3917,7 @@ program
             devicePublicKey: opts.publicKey,
             deviceId: opts.deviceId,
             deviceLabel: opts.label,
-            kind: opts.kind as any,
+            kind: opts.kind,
             transport: opts.transport as any,
             expiresAt: opts.expires,
           });
@@ -5108,7 +5222,7 @@ program
         console.error(chalk.red('trellis wip requires a Trellis VCS repo'));
         process.exit(1);
       }
-      const { active, paused, queued, shipped, next, cycles, notes } = buildWip(
+      const { active, paused, queued, shipped, next, blocked, cycles, notes } = buildWip(
         engine,
         { days, limit },
       );
@@ -5116,7 +5230,7 @@ program
       if (opts.json) {
         console.log(
           JSON.stringify(
-            { active, paused, queued, shipped, next, cycles, notes },
+            { active, paused, queued, shipped, next, blocked, cycles, notes },
             null,
             2,
           ),
@@ -5151,6 +5265,23 @@ program
       shipped.slice(0, limit).forEach((i) => console.log(line(i)));
       console.log(chalk.bold(`\nNext (${next.length})`));
       next.forEach((i) => console.log(line(i)));
+      if (blocked.length) {
+        // Surfaced, not hidden (ADR 0070 d3). A blocker that is closed means
+        // nothing actually holds the item, so it reads as ready rather than
+        // as a wall.
+        console.log(chalk.bold(`\nBlocked (${blocked.length})`));
+        for (const b of blocked) {
+          const why = b.blockers
+            .map((x) =>
+              x.isOpen
+                ? `${chalk.cyan(x.id)}${x.status ? chalk.dim(` ${x.status}`) : ''}`
+                : chalk.dim(`${x.id} ${x.status ?? 'missing'} (clear)`),
+            )
+            .join(', ');
+          const flag = b.stale ? chalk.green(' [unblocked: blocker closed]') : '';
+          console.log(`${line(b.issue)}${chalk.dim(' <- ')}${why}${flag}`);
+        }
+      }
       if (cycles.length) {
         console.log(chalk.bold(`\nCycles (${cycles.length})`));
         for (const c of cycles.slice(0, limit)) {
@@ -5194,6 +5325,228 @@ function rootedCounts(engine: any): Record<string, number> {
   }
   return counts;
 }
+
+const adrCmd = program
+  .command('adr')
+  .description('Decisions (ADRs) as data — status, dependencies, and what they unblock (ADR 0070)');
+
+adrCmd
+  .command('list')
+  .description('List decisions with status, newest first, and how many depend on each')
+  .option('-s, --status <status>', 'Filter by status: proposed, accepted, superseded')
+  .option('-n, --limit <n>', 'Max rows', parseInt as any)
+  .option('--json', 'Emit machine-readable JSON (no color)')
+  .option('-p, --path <path>', 'Repository path', '.')
+  .action((opts) => {
+    const root = resolveRepoRoot(opts.path);
+    let decisions = readDecisions(root);
+    if (opts.status) {
+      const want = String(opts.status).toLowerCase();
+      decisions = decisions.filter((d) => d.status === want);
+    }
+    if (opts.limit) decisions = decisions.slice(0, opts.limit);
+
+    if (opts.json) {
+      const all = readDecisions(root);
+      console.log(JSON.stringify(decisions.map((d) => ({ ...d, ...decisionDependents(all, d.number) })), null, 2));
+      return;
+    }
+
+    if (!decisions.length) {
+      console.log(chalk.dim('No ADRs found under docs/adr.'));
+      return;
+    }
+
+    const all = readDecisions(root);
+    const color = (s: string) =>
+      s === 'proposed' ? chalk.yellow(s)
+        : s === 'accepted' ? chalk.green(s)
+        : s === 'superseded' ? chalk.dim(s)
+        : chalk.red(s);
+    console.log(chalk.bold('Decisions\n'));
+    for (const d of decisions) {
+      const { dependedOnBy } = decisionDependents(all, d.number);
+      const deps = dependedOnBy.length
+        ? chalk.cyan(` <-${dependedOnBy.length}`)
+        : '';
+      console.log(
+        `  ${chalk.cyan(d.number)} ${color(d.status).padEnd(12)} ${d.title}${deps}`,
+      );
+    }
+    const proposed = all.filter((d) => d.status === 'proposed');
+    const waiting = proposed.filter((d) => decisionDependents(all, d.number).dependedOnBy.length > 0);
+    if (waiting.length) {
+      console.log(
+        chalk.yellow(
+          `\n${waiting.length} proposed decision${waiting.length === 1 ? '' : 's'} have decisions waiting on ${waiting.length === 1 ? 'it' : 'them'}:`,
+        ),
+      );
+      for (const d of waiting) {
+        const { dependedOnBy } = decisionDependents(all, d.number);
+        console.log(`  ${chalk.cyan(d.number)} unblocks ${dependedOnBy.map((n) => chalk.cyan(n)).join(', ')}`);
+      }
+    }
+  });
+
+adrCmd
+  .command('show')
+  .description('One decision: status, dependencies, and what it unblocks')
+  .argument('<number>', 'ADR number, e.g. 0070')
+  .option('--json', 'Emit machine-readable JSON (no color)')
+  .option('-p, --path <path>', 'Repository path', '.')
+  .action((number, opts) => {
+    const root = resolveRepoRoot(opts.path);
+    const all = readDecisions(root);
+    const want = String(number).padStart(4, '0');
+    const d = all.find((x) => x.number === want) ?? all.find((x) => x.number === String(number));
+    if (!d) {
+      console.error(chalk.red(`No ADR ${number} under docs/adr.`));
+      process.exitCode = 1;
+      return;
+    }
+    const rel = decisionDependents(all, d.number);
+    if (opts.json) {
+      console.log(JSON.stringify({ ...d, ...rel }, null, 2));
+      return;
+    }
+    const titleOf = (n: string) => all.find((x) => x.number === n)?.title ?? '(missing)';
+    console.log(chalk.bold(`${d.number}: ${d.title}\n`));
+    console.log(`  Status:    ${d.status}`);
+    if (d.date) console.log(`  Date:      ${d.date}`);
+    console.log(`  File:      ${d.relPath}`);
+    if (d.dependsOn.length) {
+      console.log(`  Depends on:`);
+      for (const n of d.dependsOn) {
+        const dep = all.find((x) => x.number === n);
+        console.log(`    ${chalk.cyan(n)} ${dep ? chalk.dim(`(${dep.status})`) : chalk.red('(missing)')} ${titleOf(n)}`);
+      }
+    }
+    if (rel.dependedOnBy.length) {
+      console.log(`  Depended on by:`);
+      for (const n of rel.dependedOnBy) {
+        const dep = all.find((x) => x.number === n);
+        console.log(`    ${chalk.cyan(n)} ${dep ? chalk.dim(`(${dep.status})`) : ''} ${titleOf(n)}`);
+      }
+    }
+    if (d.supersedes.length) console.log(`  Supersedes: ${d.supersedes.join(', ')}`);
+    if (rel.supersededBy) console.log(`  Superseded by: ${rel.supersededBy}`);
+    if (d.amends.length) console.log(`  Amends:    ${d.amends.join(', ')}`);
+  });
+
+adrCmd
+  .command('sync')
+  .description('Create or update a decision entity per ADR file, so graph edges exist (idempotent)')
+  .option('--dry-run', 'Report what would change without writing')
+  .option('--json', 'Emit machine-readable JSON (no color)')
+  .option('-p, --path <path>', 'Repository path', '.')
+  .action(async (opts) => {
+    const root = resolveRepoRoot(opts.path);
+    const decisions = readDecisions(root);
+    if (!decisions.length) {
+      console.error(chalk.red('No ADRs found under docs/adr.'));
+      process.exitCode = 1;
+      return;
+    }
+
+    await withGraphStore(root, async ({ mode, engine, kernel }) => {
+      const vcs = mode === 'vcs' && engine;
+      const records = vcs
+        ? engine.listStoreEntities('Decision', undefined, { includeVcs: true })
+        : kernel!.listEntities('Decision');
+      const existing = new Map<string, Record<string, unknown>>(
+        records.map((r: any) => [r.id, Object.fromEntries((r.facts ?? []).map((f: any) => [f.a, f.v]))]),
+      );
+      const store = vcs ? engine.getEavStore() : kernel!.getStore();
+      const linksOf = (id: string, attr: string): Set<string> =>
+        new Set(store.getLinksByEntityAndAttribute(id, attr).map((l: any) => l.e2));
+
+      let created = 0;
+      let updated = 0;
+      let unchanged = 0;
+      let linksAdded = 0;
+      let linksRemoved = 0;
+      const report: Array<{ id: string; action: string; changed?: string[] }> = [];
+
+      for (const d of decisions) {
+        // ADR-shaped facts only. The tool-trace fields `decisionRecord` writes
+        // (toolName, toolInput, ok, ...) are deliberately absent: an ADR and a
+        // tool trace share a type but not a shape, and inventing empty tool
+        // fields would make the two indistinguishable.
+        const attrs: Record<string, any> = {
+          number: d.number,
+          title: d.title,
+          status: d.status,
+          source: 'adr',
+          adrPath: d.relPath,
+        };
+        if (d.date) attrs.date = d.date;
+
+        // Reconcile, don't replay: write only what differs, so a re-run on an
+        // unchanged repo appends no ops. Links are a multiset in the store, so
+        // re-adding an existing edge would duplicate it.
+        const current = existing.get(d.id);
+        const changed = current
+          ? Object.keys(attrs).filter((k) => current[k] !== attrs[k])
+          : Object.keys(attrs);
+        const action = !current ? 'create' : changed.length ? 'update' : 'unchanged';
+
+        const edges: Array<[string, string[]]> = [
+          ['dependsOn', d.dependsOn],
+          ['supersedes', d.supersedes],
+        ];
+        const toAdd: Array<[string, string]> = [];
+        const toRemove: Array<[string, string]> = [];
+        for (const [attr, nums] of edges) {
+          const want = new Set(nums.map((n) => `decision:${n}`));
+          const have = current ? linksOf(d.id, attr) : new Set<string>();
+          for (const t of want) if (!have.has(t)) toAdd.push([attr, t]);
+          for (const t of have) if (!want.has(t)) toRemove.push([attr, t]);
+        }
+
+        if (action === 'create') created++;
+        else if (action === 'update') updated++;
+        else unchanged++;
+        linksAdded += toAdd.length;
+        linksRemoved += toRemove.length;
+        if (action !== 'unchanged' || toAdd.length || toRemove.length) {
+          report.push({ id: d.id, action, ...(action === 'update' ? { changed } : {}) });
+        }
+        if (opts.dryRun) continue;
+
+        const patch = Object.fromEntries(changed.map((k) => [k, attrs[k]]));
+        if (vcs) {
+          if (action === 'create') await engine.createStoreEntity(d.id, 'Decision', attrs);
+          else if (action === 'update') await engine.updateStoreEntity(d.id, patch);
+          for (const [attr, t] of toAdd) await engine.addStoreLink(d.id, attr, t);
+          for (const [attr, t] of toRemove) await engine.removeStoreLink(d.id, attr, t);
+        } else {
+          if (action === 'create') await kernel!.createEntity(d.id, 'Decision', attrs);
+          else if (action === 'update') await kernel!.updateEntity(d.id, patch);
+          for (const [attr, t] of toAdd) await kernel!.addLink(d.id, attr, t);
+          for (const [attr, t] of toRemove) await kernel!.removeLink(d.id, attr, t);
+        }
+      }
+
+      if (opts.json) {
+        console.log(
+          JSON.stringify(
+            { created, updated, unchanged, linksAdded, linksRemoved, total: decisions.length, report },
+            null,
+            2,
+          ),
+        );
+        return;
+      }
+      const verb = opts.dryRun ? 'would ' : '';
+      console.log(
+        `${chalk.green('✓')} ${verb}create ${created}, ${verb}update ${updated}, unchanged ${unchanged} of ${decisions.length} decisions; ` +
+          `links ${verb}added ${linksAdded}, ${verb}removed ${linksRemoved}`,
+      );
+      if (opts.dryRun) {
+        console.log(chalk.dim('  (dry run: nothing written)'));
+      }
+    });
+  });
 
 const telosCmd = program
   .command('telos')

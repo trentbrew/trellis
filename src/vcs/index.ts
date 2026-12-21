@@ -29,3 +29,4 @@ export * from './test-manifest.js';
 export * from './test-runner.js';
 export * from './authority.js';
 export * from './transcript.js';
+export * from './causal-fold.js';

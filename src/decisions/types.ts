@@ -41,6 +41,24 @@ export interface Decision {
   /** IDs of related entities (issues, files, milestones) affected by this decision */
   relatedEntities: string[];
   custom?: Record<string, unknown>;
+
+  // --- ADR-shaped decisions (ADR 0070 d2) -------------------------------
+  // A decision entity comes in two shapes. A tool trace records what an agent
+  // ran (`toolName`, `ok`, timings). An ADR records a choice (`number`,
+  // `title`, `status`). They share a type but not a shape, so the shape is
+  // named rather than inferred from which fields happen to be present.
+  /** `trace` for a captured tool call, `adr` for an architecture decision. */
+  source?: 'trace' | 'adr';
+  /** ADR number as written, e.g. `0070`. Absent on traces. */
+  number?: string;
+  /** ADR title. Absent on traces. */
+  title?: string;
+  /** ADR lifecycle status. Absent on traces. */
+  status?: 'proposed' | 'accepted' | 'superseded' | 'unknown';
+  /** ADR date. Absent on traces. */
+  date?: string;
+  /** Repo-relative markdown projection path. Absent on traces. */
+  adrPath?: string;
 }
 
 // ---------------------------------------------------------------------------
@@ -76,6 +94,10 @@ export interface DecisionInput {
 export interface DecisionFilter {
   /** Filter by MCP tool name (glob-like, e.g. "trellis_issue_*") */
   toolPattern?: string;
+  /** Filter by shape: `trace` for tool calls, `adr` for architecture decisions. */
+  source?: 'trace' | 'adr';
+  /** Filter by ADR lifecycle status. Only meaningful for `source: 'adr'`. */
+  status?: 'proposed' | 'accepted' | 'superseded' | 'unknown';
   /** Filter by agent ID */
   agentId?: string;
   /** Only decisions after this ISO timestamp */

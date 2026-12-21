@@ -23,7 +23,7 @@ declare const EventSource: {
 import { EAVStore } from '../core/store/eav-store.js';
 import { QueryEngine } from '../core/query/engine.js';
 import { parseSimple } from '../core/query/index.js';
-import { decompose } from '../vcs/decompose.js';
+import { applyDecomposed, decompose } from '../vcs/decompose.js';
 import type { VcsOp } from '../vcs/types.js';
 
 export type ResultRow = Record<string, unknown>;
@@ -494,10 +494,7 @@ export class PeerDriver implements TmlDriver {
     if (!op?.hash || this._seen.has(op.hash)) return;
     this._seen.add(op.hash);
     const d = decompose(op);
-    if (d.deleteFacts.length) this.store.deleteFacts(d.deleteFacts);
-    if (d.deleteLinks.length) this.store.deleteLinks(d.deleteLinks);
-    if (d.addFacts.length) this.store.addFacts(d.addFacts);
-    if (d.addLinks.length) this.store.addLinks(d.addLinks);
+    applyDecomposed(this.store, d);
   }
 
   /** Apply a batch, then notify once — a per-op notify would re-render per op. */
