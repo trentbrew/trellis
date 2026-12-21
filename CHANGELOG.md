@@ -4,8 +4,35 @@ Notable changes by release date and version. See
 [trellis.computer/changelog](https://trellis.computer/changelog) for the public
 site copy.
 
-## trellis [Unreleased] — 2026-12-20
+## trellis [4.3.0] — 2026-12-21
 
+**The snapshot projection changed twice; a full replay runs once on first open.**
+`INTEGRATION_SNAPSHOT_VERSION` is now 4, so a snapshot written by 4.2.x or older is
+rebuilt from the journal and re-saved. An older CLI on the same repo does the same
+in reverse, each time it opens it, until both sides run 4.3.0.
+
+- **fix(engine)** — the integration snapshot is never saved from a store the journal
+  did not build (TRL-524). `initRepo()` on an initialized repo now throws instead of
+  appending a second genesis and saving an empty snapshot under the real tail. A
+  write is saved only when the store held the journal through the prior tail and
+  the append added exactly that op; otherwise the store is rebuilt. That also fixes
+  a write made after another process appended, which used to save a snapshot
+  missing the peer's ops.
+- **fix(decompose)** — `vcs:fileDelete` removes the whole file entity (TRL-525,
+  [ADR 0071](docs/adr/0071-local-causality-and-merge-semantics.md) decision 6).
+  Deleted files no longer keep `size`, `lastModified` and `language`; on this repo a
+  full replay drops 51 untyped file entities. Every replay and live write now goes
+  through one `applyDecomposed()`.
+- **feat(vcs)** — `trellis issue show` lists concurrent writes: each value that
+  overrode a write made on another fork of the journal, with the losing value, its
+  author and time. Backed by `src/vcs/causal-fold.ts` (exported from `trellis/vcs`),
+  a read-only fold under ADR 0071's semantics: an HLC over each op's signed
+  timestamp, ancestry through `previousHash`, last writer wins per value.
+- **feat(operator)** — `trellis wip` shows a Blocked section; `trellis adr
+  list|show|sync` read ADR status and dependencies and sync them as Decision
+  entities ([ADR 0070](docs/adr/0070-amendment-and-decisions-as-graph-entities.md)).
+  `adr sync` writes only what changed.
+- **fix(exports)** — `trellis/browser-core` ships as a standalone browser bundle.
 - **feat(identity)** — device kinds come from lexicons ([ADR 0069](docs/adr/0069-declared-vocabularies.md)).
   `trellis pair provision --kind vm` works once a bundle under `~/.trellis/lexicons`
   (or `TRELLIS_LEXICON_PATH`) declares `"extends": { "Device.kind": ["vm"] }`.
@@ -14,7 +41,7 @@ site copy.
 - **fix(cli)** — `trellis init` and `trellis git journal catch-up` refuse `$HOME`;
   `--force-home` overrides.
 
-## trellis [Unreleased] — 2026-12-03
+### Also in 4.3.0 (2026-12-03)
 
 **Snapshot growth is bounded, and three kernel-visible behaviours changed.** If
 you read only one entry, read this one.
