@@ -1,5 +1,5 @@
 import { describe, test, expect, beforeEach, afterEach } from 'vitest';
-import { existsSync, mkdirSync, rmSync, writeFileSync } from 'fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'fs';
 import { join } from 'path';
 import { TrellisVcsEngine } from '../../src/engine.js';
 import { materializeIntegrationOps } from '../../src/vcs/lane-materialize.js';
@@ -120,5 +120,71 @@ describe('integration snapshot persistence', () => {
     expect(stats.integrationSnapshotHit).toBe(false);
     expect(stats.integrationOpsReplayed).toBeGreaterThan(0);
     expect(engine2.queryDecisions()).toHaveLength(1);
+  });
+  // --- TRL-524 -------------------------------------------------------------
+
+  async function seededRepo(n: number): Promise<void> {
+    const engine = new TrellisVcsEngine({ rootPath: TEST_ROOT });
+    await engine.initRepo();
+    engine.setCheckpointThreshold(0);
+    for (let i = 0; i < n; i++) {
+      await engine.recordDecision({ toolName: 'test.seed', context: `seed ${i}` });
+    }
+  }
+
+  const trellisFile = (name: string) => join(TEST_ROOT, '.trellis', name);
+  const read = (name: string) =>
+    existsSync(trellisFile(name)) ? readFileSync(trellisFile(name), 'utf-8') : null;
+
+  test('initRepo on an initialized repo refuses and changes nothing', async () => {
+    await seededRepo(3);
+    const before = ['ops.json', 'integration-snapshot.json', 'config.json'].map(read);
+    expect(before[0]).not.toBeNull();
+    expect(before[1]).not.toBeNull();
+
+    const again = new TrellisVcsEngine({ rootPath: TEST_ROOT });
+    await expect(again.initRepo()).rejects.toThrow(/Already a Trellis repo/);
+
+    const after = ['ops.json', 'integration-snapshot.json', 'config.json'].map(read);
+    expect(after).toEqual(before);
+  });
+
+  test('a write from an engine that never opened does not save its empty store', async () => {
+    await seededRepo(3);
+
+    // No open(): the store is empty and the op log is not loaded.
+    const cold = new TrellisVcsEngine({ rootPath: TEST_ROOT });
+    await cold.recordDecision({ toolName: 'test.cold', context: 'cold write' });
+
+    const persisted = loadPersistedSnapshot(integrationSnapshotPath(join(TEST_ROOT, '.trellis')));
+    const lines = read('ops.json')!.trim().split('\n');
+    expect(persisted?.tailHash).toBe(JSON.parse(lines[lines.length - 1]).hash);
+
+    const reader = new TrellisVcsEngine({ rootPath: TEST_ROOT });
+    reader.open();
+    expect(reader.queryDecisions()).toHaveLength(4);
+    expect(cold.queryDecisions()).toHaveLength(4);
+  });
+
+  test('a write after a peer appended keeps the peer ops in the snapshot', async () => {
+    await seededRepo(1);
+
+    const mine = new TrellisVcsEngine({ rootPath: TEST_ROOT });
+    mine.open();
+    mine.setCheckpointThreshold(0);
+    const peer = new TrellisVcsEngine({ rootPath: TEST_ROOT });
+    peer.open();
+    peer.setCheckpointThreshold(0);
+
+    await peer.recordDecision({ toolName: 'test.peer', context: 'peer write' });
+    // `mine` loaded before the peer wrote; its append adopts the longer journal.
+    await mine.recordDecision({ toolName: 'test.mine', context: 'my write' });
+
+    const reader = new TrellisVcsEngine({ rootPath: TEST_ROOT });
+    reader.open();
+    expect(reader.queryDecisions().map((d) => d.context).sort()).toEqual(
+      ['my write', 'peer write', 'seed 0'],
+    );
+    expect(mine.queryDecisions()).toHaveLength(3);
   });
 });

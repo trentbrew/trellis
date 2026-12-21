@@ -539,6 +539,20 @@ let opsCreated = 0;
    * Initialize a new TrellisVCS repo. Creates .trellis/ directory and config.
    */
   async initRepo(opts?: InitRepoOptions): Promise<InitRepoResult> {
+    // TRL-524: init is for a repo with no journal. Run on an initialized one
+    // it appended a second genesis `branchCreate` and saved an empty snapshot
+    // under the real tail. Refuse before touching config, gitignore or ops.
+    // Synchronous for the file journal: callers that don't await initRepo
+    // rely on its setup (blob store, config) having run when it returns.
+    const loading = this.opLog.load();
+    if (loading instanceof Promise) await loading;
+    if (this.opLog.count() > 0) {
+      throw new Error(
+        `Already a Trellis repo: ${this.config.rootPath} has ${this.opLog.count()} ops. ` +
+          'initRepo only initializes an empty journal; open() the existing repo instead.',
+      );
+    }
+
     const indexWorkspace = opts?.indexWorkspace ?? this.config.indexWorkspace;
     this.config.indexWorkspace = indexWorkspace;
 
@@ -568,8 +582,6 @@ let opsCreated = 0;
     this.writePersistedConfig();
     ensureDefaultTestManifest(this.config.rootPath);
 
-    // Load existing ops (empty for new repo)
-    this.opLog.load();
 
     // Create initial branch op
     const branchOp = await createVcsOp('vcs:branchCreate', {
@@ -3597,7 +3609,27 @@ for (const event of scanEvents) {
       return;
     }
 
+    // TRL-524: the store may only be saved under the new tail if it holds
+    // the whole journal through it. Two ways it may not:
+    // - the engine never materialized (a fresh `new TrellisVcsEngine()` over
+    //   an existing repo holds only this op; saving that under the real tail
+    //   made every later open trust an empty snapshot);
+    // - `append` adopted a longer journal from disk, because another process
+    //   appended since we loaded, so the store never saw the peer's ops.
+    const priorTail = this.opLog.getLastOp()?.hash;
+    const priorCount = this.opLog.count();
+    const cacheAtPriorTail =
+      priorTail === undefined
+        ? !this.integrationCache || this.integrationCache.store === this.store
+        : this.integrationCache?.tailHash === priorTail &&
+          this.integrationCache.store === this.store;
+
     this.opLog.append(opToApply);
+
+    const storeInStep =
+      cacheAtPriorTail &&
+      this.opLog.count() === priorCount + 1 &&
+      this.opLog.getLastOp()?.hash === opToApply.hash;
 
     if (inLane && forceIntegration) {
       const meta = this.getLaneMeta(this.activeLaneId!);
@@ -3606,6 +3638,11 @@ for (const event of scanEvents) {
         this.activeLaneLog!.readAll(),
         meta,
       );
+    } else if (!inLane && !storeInStep) {
+      // Out of step: rebuild from the journal (persisted snapshot plus replay)
+      // rather than persist a store that never saw it.
+      this.invalidateIntegrationCache();
+      this.refreshMaterializedStore(this.opLog.readAll());
     } else if (!inLane) {
       if (!this.integrationCache) {
         this.integrationCache = {

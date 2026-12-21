@@ -41,8 +41,11 @@ export const INTEGRATION_SNAPSHOT_FILE = 'integration-snapshot.json';
  * for op preimages, applied to derived state.
  *
  * 2 — ADR 0026: `issueType` on issues.
+ * 3 — 0d3fa70: `durationMs`, `ok`, `queryShape`, `resultBytes` on decision
+ *     traces (TRL-524; shipped without a bump, so v2 snapshots built before
+ *     it never show those facts).
  */
-export const INTEGRATION_SNAPSHOT_VERSION = 2;
+export const INTEGRATION_SNAPSHOT_VERSION = 3;
 
 export interface PersistedIntegrationSnapshot {
   version: typeof INTEGRATION_SNAPSHOT_VERSION;
