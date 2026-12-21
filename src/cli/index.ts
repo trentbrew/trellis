@@ -120,6 +120,7 @@ import {
 } from '../presence/quota.js';
 import { buildWip, noteEntityAttrs, cycleAttrs } from '../operator/wip.js';
 import { readDecisions, decisionDependents } from '../operator/decisions.js';
+import { entityConflicts } from '../vcs/causal-fold.js';
 import { buildCadence, type CadenceSignal } from '../operator/cadence.js';
 import { requireDestructiveConfirm } from '../vcs/destructive-guard.js';
 import { registerLaneCommands } from './lane.js';
@@ -2486,6 +2487,33 @@ issueCmd
     }
 
     console.log(formatIssue(issue, { style: chalk }).join('\n'));
+
+    // Writes that file order hides (ADR 0071 decision 5): concurrent writes the
+    // causal fold resolved against. Read-only; nothing here changes state.
+    const conflicts = entityConflicts(engine.getOps(), `issue:${issue.id}`);
+    if (conflicts.length) {
+      const clip = (v: unknown) => {
+        const t = String(v).replace(/\s+/g, ' ');
+        return t.length > 60 ? `${t.slice(0, 57)}...` : t;
+      };
+      console.log(chalk.yellow(`\n  Concurrent writes (${conflicts.length}, ADR 0071):`));
+      const width = Math.max(...conflicts.map((c) => c.a.length));
+      for (const c of conflicts) {
+        const shown = (issue as any)[c.a];
+        const differs = shown !== undefined && c.value !== undefined && String(shown) !== String(c.value);
+        console.log(
+          `    ${chalk.bold(c.a.padEnd(width))} ${c.value === undefined ? chalk.dim('(none)') : clip(c.value)}` +
+            (differs ? chalk.red(`  [file order shows ${clip(shown)}]`) : ''),
+        );
+        for (const l of c.losers) {
+          const what = l.assert ? clip(l.value) : `retract ${clip(l.value)}`;
+          const when = l.timestamp ? l.timestamp.replace('T', ' ').slice(0, 16) : '';
+          console.log(
+            chalk.dim(`      over ${what}  (${[l.agentId, when, l.op.slice(11, 19)].filter(Boolean).join(', ')})`),
+          );
+        }
+      }
+    }
 
     if (!issueDocExists(rootPath, issue.id)) {
       console.log(
