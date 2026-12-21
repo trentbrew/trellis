@@ -11,6 +11,10 @@ import { inspectBlobStorage } from '../../src/cli/storage.js';
 
 const __dirname = fileURLToPath(new URL('.', import.meta.url));
 const cliPath = join(__dirname, '../../src/cli/index.ts');
+// The repo's own tsx, not `npx tsx`: these tests run from a temp dir outside the
+// repo, where npx has to fetch tsx from the registry, which a publish lifecycle
+// (npm publish --dry-run) does not allow.
+const tsxBin = join(cliPath, '../../../node_modules/.bin/tsx');
 
 function shellQuote(arg: string): string {
   if (/^[a-zA-Z0-9_./:-]+$/.test(arg)) return arg;
@@ -22,7 +26,7 @@ function run(args: string[], cwd: string) {
   delete env.TRELLIS_LANE_ID;
   try {
     const stdout = execSync(
-      `npx tsx ${shellQuote(cliPath)} ${args.map(shellQuote).join(' ')}`,
+      `${shellQuote(tsxBin)} ${shellQuote(cliPath)} ${args.map(shellQuote).join(' ')}`,
       { cwd, encoding: 'utf8', env, stdio: 'pipe' },
     );
     return { status: 0, stdout, stderr: '' };
