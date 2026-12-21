@@ -5,6 +5,17 @@ import { tmpdir } from 'os';
 import { spawnSync } from 'child_process';
 import { fileURLToPath } from 'url';
 
+
+/**
+ * A home directory beside the test repo. HOME must not be the repo itself:
+ * `trellis init` refuses to initialize $HOME (6ba3051).
+ */
+function testHome(dir: string): string {
+  const home = `${dir}-home`;
+  mkdirSync(home, { recursive: true });
+  return home;
+}
+
 /**
  * TRL-79: `trellis lane list --json` is the agent contract a lane ownership
  * view (turtle-graphd's work source) reads lanes through, instead of
@@ -25,7 +36,7 @@ function runCli(args: string[]): { stdout: string; stderr: string; code: number 
     cwd: repoRoot,
     env: {
       ...process.env,
-      HOME: testDir,
+      HOME: testHome(testDir),
       NO_COLOR: '1',
       TRELLIS_LANE_ID: '',
       TRELLIS_SESSION: '',
@@ -61,6 +72,7 @@ beforeAll(() => {
 
 afterAll(() => {
   if (testDir && existsSync(testDir)) rmSync(testDir, { recursive: true, force: true });
+  if (testDir) rmSync(`${testDir}-home`, { recursive: true, force: true });
 });
 
 test(

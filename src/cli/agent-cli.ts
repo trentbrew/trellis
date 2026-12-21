@@ -252,7 +252,7 @@ export function registerAgentCommands(program: Command): void {
               ...(opts.expires ? { expiresAt: opts.expires } : {}),
             },
             undefined,
-            { agentId: 'cli' },
+            { agentId: 'cli', provenance: PROVENANCE.cli },
           );
           if (opts.json) {
             console.log(JSON.stringify({ id: grantId, agentId, ...opts }, null, 2));
@@ -344,7 +344,7 @@ export function registerAgentCommands(program: Command): void {
           if (!kernel.getEntity(grantId)) {
             throw new Error(`Grant not found: ${grantId}`);
           }
-          await kernel.deleteEntity(grantId, { agentId: 'cli' });
+          await kernel.deleteEntity(grantId, { agentId: 'cli', provenance: PROVENANCE.cli });
           console.log(chalk.green(`Deleted ${grantId}`));
         } finally {
           close();

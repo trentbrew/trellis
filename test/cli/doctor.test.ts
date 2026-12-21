@@ -6,6 +6,17 @@ import { tmpdir } from 'os';
 import { execSync } from 'child_process';
 import { fileURLToPath } from 'url';
 
+
+/**
+ * A home directory beside the test repo. HOME must not be the repo itself:
+ * `trellis init` refuses to initialize $HOME (6ba3051).
+ */
+function testHome(dir: string): string {
+  const home = `${dir}-home`;
+  mkdirSync(home, { recursive: true });
+  return home;
+}
+
 /**
  * Was gated on `isBun` — but `runCli` shells out via `npx tsx`, not `bun run`,
  * so the gate only meant this never ran under `npm test`. Spawning tsx compiles
@@ -52,7 +63,7 @@ describe('trellis doctor cli', () => {
     mkdirSync(testDir, { recursive: true });
     execSync(`npx tsx ${cliPath} init --no-interactive -p ${shellQuote(testDir)}`, {
       cwd: join(__dirname, '../..'),
-      env: { ...process.env, HOME: testDir, NO_COLOR: '1' },
+      env: { ...process.env, HOME: testHome(testDir), NO_COLOR: '1' },
       stdio: 'pipe',
       encoding: 'utf-8',
     });
@@ -60,12 +71,13 @@ describe('trellis doctor cli', () => {
 
   afterEach(() => {
     if (testDir) rmSync(testDir, { recursive: true, force: true });
+    rmSync(`${testDir}-home`, { recursive: true, force: true });
   });
 
   cliTest('prints mutation-safety summary', () => {
     const out = execSync(`npx tsx ${cliPath} doctor -p ${shellQuote(testDir)}`, {
       cwd: join(__dirname, '../..'),
-      env: { ...process.env, HOME: testDir, NO_COLOR: '1' },
+      env: { ...process.env, HOME: testHome(testDir), NO_COLOR: '1' },
       stdio: 'pipe',
       encoding: 'utf-8',
     });

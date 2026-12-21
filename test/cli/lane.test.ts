@@ -5,6 +5,17 @@ import { tmpdir } from 'os';
 import { execSync } from 'child_process';
 import { fileURLToPath } from 'url';
 
+
+/**
+ * A home directory beside the test repo. HOME must not be the repo itself:
+ * `trellis init` refuses to initialize $HOME (6ba3051).
+ */
+function testHome(dir: string): string {
+  const home = `${dir}-home`;
+  mkdirSync(home, { recursive: true });
+  return home;
+}
+
 /**
  * These used to be gated on `isBun`, with a comment claiming they shell out to
  * `bun run`. They do not — `runCli` uses `npx tsx` (see below), which works fine
@@ -44,7 +55,7 @@ function runCli(
       cwd: join(__dirname, '../..'),
       env: {
         ...process.env,
-        HOME: testDir,
+        HOME: testHome(testDir),
         NO_COLOR: '1',
         // Isolate from the caller's active Trellis lane / session.
         TRELLIS_LANE_ID: '',
@@ -78,6 +89,7 @@ beforeEach(async () => {
 afterEach(() => {
   if (!existsSync(testDir)) return;
   rmSync(testDir, { recursive: true, force: true });
+  rmSync(`${testDir}-home`, { recursive: true, force: true });
 });
 
 cliTest('lane create and status golden path', () => {
