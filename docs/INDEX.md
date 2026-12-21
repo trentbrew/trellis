@@ -70,6 +70,10 @@
 | ADR 0062: Authoring clients and generated projections; the lexicon is the contract | draft | [adr/0062-authoring-clients-and-projections.md](./adr/0062-authoring-clients-and-projections.md) |
 | ADR 0063: Location is graph-native, not a property type | accepted | [adr/0063-location-graph-native.md](./adr/0063-location-graph-native.md) |
 | ADR 0064: Saved views as kernel data; self-describing `View`, agent-runnable | draft | [adr/0064-saved-views-as-kernel-data.md](./adr/0064-saved-views-as-kernel-data.md) |
+| ADR 0065: HTTP batch writes with a command id; links in entity reads | draft | [adr/0065-http-batch-writes-and-links-in-reads.md](./adr/0065-http-batch-writes-and-links-in-reads.md) |
+| ADR 0066: Agent quota availability; "who is out of usage, and when are they back" | draft | [adr/0066-agent-quota-availability.md](./adr/0066-agent-quota-availability.md) |
+| ADR 0067: SQLite-backed materialized fact store for low-RAM hub hosting | draft | [adr/0067-sqlite-backed-materialized-store.md](./adr/0067-sqlite-backed-materialized-store.md) |
+| ADR 0068: The substrate schema boundary | proposed | [adr/0068-substrate-schema-boundary.md](./adr/0068-substrate-schema-boundary.md) |
 | Architecture Decision Records; Agent Lanes | draft | [adr/README.md](./adr/README.md) |
 ## Design Artifacts
 
@@ -186,6 +190,7 @@
 | Title | Status | Path |
 | ----- | ------ | ---- |
 | Spec: ADR 0018 Phase 1; explicit create ids + field sync tiers | draft | [specs/0018-phase-1-explicit-ids-sync-tiers.md](./specs/0018-phase-1-explicit-ids-sync-tiers.md) |
+| "Spec: ADR ingest read projection" | draft | [specs/adr-ingest-read-projection.md](./specs/adr-ingest-read-projection.md) |
 | Spec: Session-context → context pack (hook consumer v0) | draft | [specs/context-pack-hook-v0.md](./specs/context-pack-hook-v0.md) |
 | Spec: Budgeted agent context pack (v0) | draft | [specs/context-pack-v0.md](./specs/context-pack-v0.md) |
 | Proposal: Graph-Native Geodata System for Trellis | superseded | [specs/geodata-proposal.md](./specs/geodata-proposal.md) |
