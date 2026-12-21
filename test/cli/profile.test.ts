@@ -4,6 +4,17 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, test } from 'vitest';
 
+
+/**
+ * A home directory beside the test repo. HOME must not be the repo itself:
+ * `trellis init` refuses to initialize $HOME (6ba3051).
+ */
+function testHome(dir: string): string {
+  const home = `${dir}-home`;
+  mkdirSync(home, { recursive: true });
+  return home;
+}
+
 let testDir: string;
 const originalHome = process.env.HOME;
 
@@ -17,7 +28,7 @@ function runCli(args: string[]): { stdout: string; stderr: string; code: number 
   try {
     const stdout = execSync(`bun ${cliPath} ${args.map(shellQuote).join(' ')}`, {
       cwd: testDir,
-      env: { ...process.env, HOME: testDir, NO_COLOR: '1' },
+      env: { ...process.env, HOME: testHome(testDir), NO_COLOR: '1' },
       stdio: 'pipe',
       encoding: 'utf-8',
     });
@@ -38,13 +49,14 @@ beforeEach(() => {
     `trellis-profile-cli-${Date.now()}-${Math.random().toString(36).slice(2)}`,
   );
   mkdirSync(testDir, { recursive: true });
-  process.env.HOME = testDir;
+  process.env.HOME = testHome(testDir);
 });
 
 afterEach(() => {
   if (originalHome === undefined) delete process.env.HOME;
   else process.env.HOME = originalHome;
   if (existsSync(testDir)) rmSync(testDir, { recursive: true, force: true });
+  if (testDir) rmSync(`${testDir}-home`, { recursive: true, force: true });
 });
 
 test('profile learn + show round-trip', () => {
