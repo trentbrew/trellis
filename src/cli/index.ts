@@ -7968,7 +7968,7 @@ program
     // (no bin) and fails with "could not determine executable to run".
     const spawnArgs = turtlecodeBin
       ? [turtlecodeBin, ...passthrough]
-      : ['--yes', '--package=turtlecode', 'turtlecode', ...passthrough];
+      : ['--yes', '--package=turtlecode@latest', 'turtlecode', ...passthrough];
     const spawnCmd = turtlecodeBin ? process.execPath : 'npx';
 
     console.log(chalk.green('⚡ Launching Trellis Studio...'));
