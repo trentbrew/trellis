@@ -97,9 +97,12 @@ function rotateSnapshots(repoKey: string, journalPath: string): void {
   }
 }
 
-/** Mirror one appended JSONL line (integration journal only). */
-export function mirrorOpLine(opsPath: string, line: string, opHash?: string): void {
-  if (process.env.TRELLIS_SKIP_OPLOG_MIRROR === '1') return;
+/**
+ * Mirror appended JSONL lines (integration journal only), counting the journal
+ * once per batch. `lastHash` is the hash of the final line's op.
+ */
+export function mirrorOpLines(opsPath: string, lines: string[], lastHash?: string): void {
+  if (process.env.TRELLIS_SKIP_OPLOG_MIRROR === '1' || lines.length === 0) return;
   const repoKey = repoKeyForOpsPath(opsPath);
   if (!repoKey) return;
 
@@ -107,7 +110,10 @@ export function mirrorOpLine(opsPath: string, line: string, opHash?: string): vo
   const dir = mirrorDir(repoKey);
   mkdirSync(dir, { recursive: true });
   const journalPath = join(dir, 'journal.jsonl');
-  appendFileSync(journalPath, line.endsWith('\n') ? line : `${line}\n`);
+  appendFileSync(
+    journalPath,
+    lines.map((line) => (line.endsWith('\n') ? line : `${line}\n`)).join(''),
+  );
 
   const prev = readMeta(repoKey);
   const lineCount = countLines(journalPath);
@@ -117,14 +123,17 @@ export function mirrorOpLine(opsPath: string, line: string, opHash?: string): vo
     journalPath,
     sourceOpsPath: resolve(opsPath),
     lineCount,
-    lastHash: opHash ?? prev?.lastHash,
+    lastHash: lastHash ?? prev?.lastHash,
     updatedAt: new Date().toISOString(),
   };
   writeMeta(meta);
 
+  // Snapshot the first write, then whenever a batch reaches or crosses a
+  // SNAPSHOT_EVERY_OPS boundary.
+  const countBefore = lineCount - lines.length;
   if (
-    lineCount === 1 ||
-    lineCount % SNAPSHOT_EVERY_OPS === 0 ||
+    countBefore <= 0 ||
+    Math.floor(lineCount / SNAPSHOT_EVERY_OPS) > Math.floor(countBefore / SNAPSHOT_EVERY_OPS) ||
     (prev && lineCount > prev.lineCount + SNAPSHOT_EVERY_OPS)
   ) {
     rotateSnapshots(repoKey, journalPath);

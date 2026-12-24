@@ -25,7 +25,7 @@ import { FileWatcher, type ScanProgress } from './watcher/fs-watcher.js';
 import { Ingestion } from './watcher/ingestion.js';
 import { applyDecomposed, decompose } from './vcs/decompose.js';
 import { createVcsOp, isVcsOpKind, verifyVcsOpHash } from './vcs/ops.js';
-import { enforceIngestAuthorization } from './identity/capability.js';
+import { AUTH_OP_KINDS, enforceIngestAuthorization } from './identity/capability.js';
 import { getSigningMaterial } from './identity/pairing.js';
 import { peerKeyResolver } from './identity/peer-key-resolver.js';
 import { signOp, verifyOpBatch } from './identity/signing-middleware.js';
@@ -1019,7 +1019,32 @@ for (const event of scanEvents) {
       const nextPending: VcsOp[] = [];
       let progressed = false;
 
+      // Ops accumulate in `run` and land together: journaling and snapshotting
+      // each cost the length of the log, so paying them per op made a long pull
+      // quadratic (TRL-399).
+      let run: VcsOp[] = [];
+      const landRun = (): void => {
+        if (run.length === 0) return;
+        const failures = this.applyForeignRun(run);
+        rejected.push(...failures);
+        const failed = new Set(failures.map((f) => f.op.hash));
+        for (const op of run) {
+          if (failed.has(op.hash)) {
+            known.delete(op.hash);
+            continue;
+          }
+          applied++;
+          if (!op.vcs?.signature) unattributed.push(op.hash);
+          progressed = true;
+        }
+        run = [];
+      };
+
       for (const op of pending) {
+        const needsAuth = AUTH_OP_KINDS.has(op.kind);
+        // The gate reads the store and awaits, so everything before it lands first.
+        if (needsAuth) landRun();
+
         if (op.previousHash && !known.has(op.previousHash)) {
           nextPending.push(op);
           continue;
@@ -1035,42 +1060,27 @@ for (const event of scanEvents) {
         // checking the grant before its zone had landed rejected the zone's own
         // owner as "not Owner". Validating a batch against pre-batch state can
         // only ever accept ops whose authority predates the batch.
-        const auth = await enforceIngestAuthorization(
-          this.store,
-          op,
-          this.identityResolver,
-        );
-        if (!auth.ok) {
-          rejected.push({
+        if (needsAuth) {
+          const auth = await enforceIngestAuthorization(
+            this.store,
             op,
-            reason: 'unauthorized',
-            message: auth.message ?? `Unauthorized ingest of '${op.kind}'.`,
-          });
-          progressed = true; // resolved (as a rejection); don't re-defer
-          continue;
+            this.identityResolver,
+          );
+          if (!auth.ok) {
+            rejected.push({
+              op,
+              reason: 'unauthorized',
+              message: auth.message ?? `Unauthorized ingest of '${op.kind}'.`,
+            });
+            progressed = true; // resolved (as a rejection); don't re-defer
+            continue;
+          }
         }
 
-        try {
-          await this.applyOp(op, {
-            skipBranchAdvance: true,
-            skipOwnershipCheck: true,
-            foreign: true,
-          });
-          known.add(op.hash);
-          applied++;
-          if (!op.vcs?.signature) unattributed.push(op.hash);
-          progressed = true;
-        } catch (err) {
-          rejected.push({
-            op,
-            reason: 'apply-failed',
-            message:
-              err instanceof Error
-                ? err.message
-                : `Failed to apply op '${op.hash}'.`,
-          });
-        }
+        run.push(op);
+        known.add(op.hash);
       }
+      landRun();
 
       if (!progressed) {
         for (const op of nextPending) {
@@ -3524,20 +3534,15 @@ for (const event of scanEvents) {
 
     // TRL-456: mint / resolve FileNode ids on the payload before anything
     // hashes or signs the op, so the signature covers the ids and replay is
-    // stable. Foreign ops are never rewritten: changing their payload would
-    // change their hash and drop the peer's signature. Id-less foreign ops
-    // (pre-TRL-456 peers) decompose with the legacy path-derived fallback,
-    // exactly as the materialize path does on reopen.
-    if (!opts?.foreign) {
-      const enriched = fileEntityMod.enrichFileOp(this.store, opToApply);
-      if (enriched.vcs !== opToApply.vcs && isVcsOpKind(enriched.kind)) {
-        opToApply = await createVcsOp(enriched.kind, {
-          agentId: enriched.agentId,
-          previousHash: enriched.previousHash,
-          vcs: withoutSignature(enriched.vcs),
-        });
-        if (op.laneId) opToApply.laneId = op.laneId;
-      }
+    // stable. (Ops from peers never come through here; see `applyForeignRun`.)
+    const enriched = fileEntityMod.enrichFileOp(this.store, opToApply);
+    if (enriched.vcs !== opToApply.vcs && isVcsOpKind(enriched.kind)) {
+      opToApply = await createVcsOp(enriched.kind, {
+        agentId: enriched.agentId,
+        previousHash: enriched.previousHash,
+        vcs: withoutSignature(enriched.vcs),
+      });
+      if (op.laneId) opToApply.laneId = op.laneId;
     }
 
     if (inLane && forceIntegration) {
@@ -3559,11 +3564,8 @@ for (const event of scanEvents) {
 
     // ADR 0020 / 0032: every op minted on this machine carries the local
     // identity's signature, so peers attribute it by `vcs.signedBy` (a key
-    // check) instead of the self-asserted `agentId` (ADR 0022 §4). Ops that
-    // arrived through ingest keep their own envelope.
-    if (!opts?.foreign) {
-      opToApply = await this.signLocalOp(opToApply);
-    }
+    // check) instead of the self-asserted `agentId` (ADR 0022 §4).
+    opToApply = await this.signLocalOp(opToApply);
 
     // TRL-117 AC4: reject silent writes into another agent's live lane files.
     if (!opts?.skipOwnershipCheck) {
@@ -3586,39 +3588,14 @@ for (const event of scanEvents) {
         opToApply.hash,
       );
 
-      if (
-        opToApply.kind !== 'vcs:checkpointCreate' &&
-        this.checkpointThreshold > 0
-      ) {
-        this.checkpointOpCount++;
-        if (this.checkpointOpCount >= this.checkpointThreshold) {
-          this._pendingAutoCheckpoint = true;
-        }
-      }
+      this.countTowardCheckpoint([opToApply]);
       return;
     }
 
-    // TRL-524: the store may only be saved under the new tail if it holds
-    // the whole journal through it. Two ways it may not:
-    // - the engine never materialized (a fresh `new TrellisVcsEngine()` over
-    //   an existing repo holds only this op; saving that under the real tail
-    //   made every later open trust an empty snapshot);
-    // - `append` adopted a longer journal from disk, because another process
-    //   appended since we loaded, so the store never saw the peer's ops.
-    const priorTail = this.opLog.getLastOp()?.hash;
+    const cacheAtPriorTail = this.cacheAtJournalTail();
     const priorCount = this.opLog.count();
-    const cacheAtPriorTail =
-      priorTail === undefined
-        ? !this.integrationCache || this.integrationCache.store === this.store
-        : this.integrationCache?.tailHash === priorTail &&
-          this.integrationCache.store === this.store;
 
     this.opLog.append(opToApply);
-
-    const storeInStep =
-      cacheAtPriorTail &&
-      this.opLog.count() === priorCount + 1 &&
-      this.opLog.getLastOp()?.hash === opToApply.hash;
 
     if (inLane && forceIntegration) {
       const meta = this.getLaneMeta(this.activeLaneId!);
@@ -3627,42 +3604,143 @@ for (const event of scanEvents) {
         this.activeLaneLog!.readAll(),
         meta,
       );
-    } else if (!inLane && !storeInStep) {
-      // Out of step: rebuild from the journal (persisted snapshot plus replay)
-      // rather than persist a store that never saw it.
-      this.invalidateIntegrationCache();
-      this.refreshMaterializedStore(this.opLog.readAll());
     } else if (!inLane) {
-      if (!this.integrationCache) {
-        this.integrationCache = {
-          tailHash: opToApply.hash,
-          store: this.store,
-        };
-      } else {
-        this.integrationCache.tailHash = opToApply.hash;
-      }
-      savePersistedSnapshot(
-        integrationSnapshotPath(this.trellisDir()),
-        opToApply.hash,
-        this.store,
+      this.settleIntegrationStore(
+        cacheAtPriorTail &&
+          this.opLog.count() === priorCount + 1 &&
+          this.opLog.getLastOp()?.hash === opToApply.hash,
       );
     }
 
-    if (
-      opToApply.kind !== 'vcs:checkpointCreate' &&
-      this.checkpointThreshold > 0
-    ) {
-      this.checkpointOpCount++;
-      if (this.checkpointOpCount >= this.checkpointThreshold) {
-        this._pendingAutoCheckpoint = true;
-      }
-    }
+    this.countTowardCheckpoint([opToApply]);
 
     if (
       !opts?.skipBranchAdvance &&
       branchMod.shouldAdvanceBranchHead(opToApply.kind)
     ) {
       await this.appendBranchAdvance(opToApply.hash);
+    }
+  }
+
+  /**
+   * Apply and journal a run of ops minted elsewhere, returning the ones that
+   * did not land. Unlike `applyOp` this never enriches or re-signs: changing a
+   * foreign op's payload would change its hash, drop the peer's signature and
+   * break its causal chain. Id-less foreign ops (pre-TRL-456 peers) decompose
+   * with the legacy path-derived fallback, exactly as replay does.
+   *
+   * Synchronous on purpose. The store is ahead of the journal until the run is
+   * appended; an `await` in that window would let a local write on this engine
+   * save a snapshot holding ops the journal does not have.
+   */
+  private applyForeignRun(ops: VcsOp[]): IntegrateOpRejection[] {
+    const cacheAtPriorTail = this.cacheAtJournalTail();
+    const priorCount = this.opLog.count();
+    const rejected: IntegrateOpRejection[] = [];
+    const failed = new Set<string>();
+    const applied: VcsOp[] = [];
+    const messageOf = (err: unknown, op: VcsOp) =>
+      err instanceof Error ? err.message : `Failed to apply op '${op.hash}'.`;
+
+    for (const op of ops) {
+      if (op.previousHash && failed.has(op.previousHash)) {
+        failed.add(op.hash);
+        rejected.push({
+          op,
+          reason: 'missing-dependency',
+          message: `Missing previousHash '${op.previousHash}' for op '${op.hash}'.`,
+        });
+        continue;
+      }
+      try {
+        applyDecomposed(this.store, decompose(op));
+        applied.push(op);
+      } catch (err) {
+        failed.add(op.hash);
+        rejected.push({ op, reason: 'apply-failed', message: messageOf(err, op) });
+      }
+    }
+
+    let landed = applied;
+    try {
+      if (this.opLog.appendMany) this.opLog.appendMany(applied);
+      else for (const op of applied) this.opLog.append(op);
+    } catch (err) {
+      const inJournal = new Set(this.opLog.readAll().map((op) => op.hash));
+      landed = applied.filter((op) => inJournal.has(op.hash));
+      for (const op of applied) {
+        if (inJournal.has(op.hash)) continue;
+        rejected.push({ op, reason: 'apply-failed', message: messageOf(err, op) });
+      }
+    }
+
+    // A failed op may have left part of itself in the store: rebuild then too.
+    this.settleIntegrationStore(
+      cacheAtPriorTail &&
+        landed.length > 0 &&
+        landed.length === ops.length &&
+        this.opLog.count() === priorCount + landed.length &&
+        this.opLog.getLastOp()?.hash === landed[landed.length - 1]!.hash,
+    );
+    this.countTowardCheckpoint(landed);
+    return rejected;
+  }
+
+  /**
+   * True when `this.store` holds the whole journal through its current tail.
+   *
+   * TRL-524: the store may only be saved under a new tail if it held everything
+   * before it. Two ways it may not:
+   * - the engine never materialized (a fresh `new TrellisVcsEngine()` over an
+   *   existing repo holds only the op just applied; saving that under the real
+   *   tail made every later open trust an empty snapshot);
+   * - an append adopted a longer journal from disk, because another process
+   *   appended since we loaded, so the store never saw the peer's ops. Callers
+   *   catch this one by comparing `opLog.count()` across the append.
+   */
+  private cacheAtJournalTail(): boolean {
+    const tail = this.opLog.getLastOp()?.hash;
+    if (tail === undefined) {
+      return !this.integrationCache || this.integrationCache.store === this.store;
+    }
+    return (
+      this.integrationCache?.tailHash === tail &&
+      this.integrationCache.store === this.store
+    );
+  }
+
+  /**
+   * After an integration append: save the store under the journal's new tail if
+   * it is in step, otherwise rebuild it from the journal (persisted snapshot
+   * plus replay) rather than persist a store that never saw all of it.
+   */
+  private settleIntegrationStore(inStep: boolean): void {
+    if (!inStep) {
+      this.invalidateIntegrationCache();
+      this.refreshMaterializedStore(
+        this.opLog.readAll(),
+        this.activeLaneId ? this.activeLaneLog?.readAll() : undefined,
+      );
+      return;
+    }
+    const tailHash = this.opLog.getLastOp()!.hash;
+    if (this.integrationCache) this.integrationCache.tailHash = tailHash;
+    else this.integrationCache = { tailHash, store: this.store };
+    savePersistedSnapshot(
+      integrationSnapshotPath(this.trellisDir()),
+      tailHash,
+      this.store,
+    );
+  }
+
+  private countTowardCheckpoint(ops: VcsOp[]): void {
+    if (this.checkpointThreshold <= 0) return;
+    for (const op of ops) {
+      if (op.kind === 'vcs:checkpointCreate') continue;
+      this.checkpointOpCount++;
+      if (this.checkpointOpCount >= this.checkpointThreshold) {
+        this._pendingAutoCheckpoint = true;
+      }
     }
   }
 

@@ -26,12 +26,14 @@ import {
   unlinkSync,
   renameSync,
   appendFileSync,
+  statSync,
+  truncateSync,
 } from 'fs';
 import { dirname, resolve } from 'path';
 import type { VcsOp } from './types.js';
 import { withFileLock } from './file-lock.js';
 import { requireDestructiveConfirm } from './destructive-guard.js';
-import { mirrorOpLine, restoreOpsFromMirror, backfillMirrorIfBehind } from './oplog-mirror.js';
+import { mirrorOpLines, restoreOpsFromMirror, backfillMirrorIfBehind } from './oplog-mirror.js';
 import { assertRecentRemoteAckForRepair } from './oplog-remote.js';
 
 export interface RepairOptions {
@@ -66,12 +68,17 @@ export interface RepairResult {
  * - `flush()` is optional — when present, awaiting it guarantees durability
  *   for backends with deferred writes (e.g. IndexedDB). Filesystem backends
  *   that write synchronously may omit it.
+ * - `appendMany()` is optional — backends with a fixed cost per write (lock,
+ *   re-read, backup) implement it so a sync page pays that cost once. It
+ *   appends `ops` in order; if it throws, `readAll()` shows what landed.
  *
- * Implementations are responsible for hash-deduplication on `append`.
+ * Implementations are responsible for hash-deduplication on `append` and
+ * `appendMany`.
  */
 export interface OpLog {
   load(): void | Promise<void>;
   append(op: VcsOp): void;
+  appendMany?(ops: VcsOp[]): void;
   readAll(): VcsOp[];
   getLastOp(): VcsOp | undefined;
   count(): number;
@@ -114,6 +121,16 @@ export class JsonOpLog implements OpLog {
   }
 
   append(op: VcsOp): void {
+    this.appendMany([op]);
+  }
+
+  /**
+   * Append `ops` in order under one lock, one disk re-read and one backup.
+   * Those three each cost the length of the journal, so doing them per op made
+   * ingesting a long log quadratic (TRL-399).
+   */
+  appendMany(ops: VcsOp[]): void {
+    if (ops.length === 0) return;
     this.withLock(() => {
       if (this.legacy) {
         // Another process may have appended to the legacy array since we
@@ -132,25 +149,34 @@ export class JsonOpLog implements OpLog {
         }
       }
 
-      if (this.hashes.has(op.hash)) return;
+      const fresh = new Map<string, VcsOp>();
+      for (const op of ops) {
+        if (!this.hashes.has(op.hash) && !fresh.has(op.hash)) fresh.set(op.hash, op);
+      }
+      if (fresh.size === 0) return;
 
-      // Append ONLY this op. `appendFileSync` is atomic for the small per-op
-      // payloads Trellis mints, so a peer writing concurrently adds its own
-      // line — neither clobbers the other. This is the fix for the silent
-      // op-loss bug: the old code rewrote the whole array from in-memory state,
-      // so a long-lived process holding a stale in-memory copy could overwrite
-      // another process's appends.
+      // Append ONLY these ops, under the lock every writer takes, so a peer
+      // writing concurrently adds its own lines — neither clobbers the other.
+      // This is the fix for the silent op-loss bug: the old code rewrote the
+      // whole array from in-memory state, so a long-lived process holding a
+      // stale in-memory copy could overwrite another process's appends.
       //
-      // We preserve `op` exactly as given — including its `previousHash` and
+      // We preserve each op exactly as given — including its `previousHash` and
       // hash. Re-chaining to the local tail would be wrong for sync/merge, where
       // a received op must keep its foreign `previousHash` and original hash so
       // peer engines converge. Concurrent appends to the *same* journal are
       // prevented architecturally by lanes (each agent works in its own lane
       // journal); if they ever do collide, a fork is far less harmful than the
       // silent data loss this change eliminates.
-      this.appendLineToDisk(op);
-      this.ops.push(op);
-      this.hashes.add(op.hash);
+      const lines = [...fresh.values()].map((op) => JSON.stringify(op));
+      this.appendLinesToDisk(lines);
+      for (const op of fresh.values()) {
+        this.ops.push(op);
+        this.hashes.add(op.hash);
+      }
+      // Last, so that if the mirror fails, `readAll()` still tells the truth
+      // about what reached the journal.
+      mirrorOpLines(this.filePath, lines, this.getLastOp()!.hash);
     });
   }
 
@@ -211,18 +237,22 @@ export class JsonOpLog implements OpLog {
       (this.ops.length ? '\n' : '');
     writeFileSync(tmp, payload);
     renameSync(tmp, this.filePath);
-    for (const line of payload.split('\n')) {
-      if (line.trim()) mirrorOpLine(this.filePath, line);
-    }
+    mirrorOpLines(this.filePath, payload.split('\n').filter((l) => l.trim()));
   }
 
-  private appendLineToDisk(op: VcsOp): void {
+  private appendLinesToDisk(lines: string[]): void {
     const dir = dirname(this.filePath);
     if (!existsSync(dir)) mkdirSync(dir, { recursive: true });
     this.backupCurrentFile();
-    const line = JSON.stringify(op) + '\n';
-    appendFileSync(this.filePath, line);
-    mirrorOpLine(this.filePath, line, op.hash);
+    const sizeBefore = existsSync(this.filePath) ? statSync(this.filePath).size : 0;
+    try {
+      appendFileSync(this.filePath, lines.join('\n') + '\n');
+    } catch (err) {
+      // A batch can fail part-way (disk full). Cut the partial write back off:
+      // a torn last line would swallow the next append.
+      if (existsSync(this.filePath)) truncateSync(this.filePath, sizeBefore);
+      throw err;
+    }
   }
 
   private backupCurrentFile(): void {

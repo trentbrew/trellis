@@ -15,16 +15,10 @@ export interface ApplyOpOptions {
   /** Write to integration journal while a lane is active (lane create/drop, promote). */
   allowIntegrationWrite?: boolean;
   /**
-   * Skip TRL-117 cross-agent file ownership checks (promote replay, sync
-   * ingest, workspace index). Live agent writes must not set this.
+   * Skip TRL-117 cross-agent file ownership checks (promote replay, workspace
+   * index). Live agent writes must not set this.
    */
   skipOwnershipCheck?: boolean;
-  /**
-   * The op was minted elsewhere and arrived through sync ingest
-   * (`integrateOps`). It keeps its own signature envelope: re-signing would
-   * change its hash and break the peer's causal chain.
-   */
-  foreign?: boolean;
 }
 
 export interface EngineContext {

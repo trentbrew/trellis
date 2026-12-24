@@ -13,7 +13,7 @@ import { JsonOpLog } from '../../src/vcs/op-log.js';
 import {
   findMirrorForOpsPath,
   gcOplogMirror,
-  mirrorOpLine,
+  mirrorOpLines,
 } from '../../src/vcs/oplog-mirror.js';
 import type { VcsOp } from '../../src/vcs/types.js';
 
@@ -64,7 +64,7 @@ describe('oplog mirror', () => {
   it('does not mirror lane journals', () => {
     const lane = mkdtempSync(join(tmpdir(), 'lane-'));
     const laneOps = join(lane, 'ops.json');
-    mirrorOpLine(laneOps, '{"kind":"vcs:test"}\n', 'trellis:op:x');
+    mirrorOpLines(laneOps, ['{"kind":"vcs:test"}'], 'trellis:op:x');
     expect(findMirrorForOpsPath(laneOps)).toBeNull();
   });
 
