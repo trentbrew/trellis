@@ -56,6 +56,7 @@ export {
   PAIR_PREFIX,
   JOIN_PREFIX,
   AUTH_PREFIX,
+  assertDeviceKind,
 } from './pairing.js';
 
 export type {
@@ -67,6 +68,7 @@ export type {
   DeviceRegistry,
   LocalDeviceKey,
   DeviceKind,
+  BuiltinDeviceKind,
   DeviceTransport,
   DeviceSyncState,
 } from './pairing.js';

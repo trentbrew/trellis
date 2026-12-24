@@ -1,7 +1,7 @@
 import { describe, test, expect } from 'vitest';
 import { dirname as nodeDirname } from 'path';
 import { EAVStore } from '../../src/core/store/eav-store.js';
-import { decompose } from '../../src/vcs/decompose.js';
+import { applyDecomposed, decompose } from '../../src/vcs/decompose.js';
 import {
   enrichFileOp,
   isMintedDirEntityId,
@@ -21,11 +21,7 @@ function makeOp(kind: string, vcs: Record<string, any>): VcsOp {
 
 function applyFileOp(store: EAVStore, op: VcsOp): VcsOp {
   const enriched = enrichFileOp(store, op);
-  const result = decompose(enriched);
-  if (result.deleteFacts.length > 0) store.deleteFacts(result.deleteFacts);
-  if (result.deleteLinks.length > 0) store.deleteLinks(result.deleteLinks);
-  if (result.addFacts.length > 0) store.addFacts(result.addFacts);
-  if (result.addLinks.length > 0) store.addLinks(result.addLinks);
+  applyDecomposed(store, decompose(enriched));
   return enriched;
 }
 
@@ -116,6 +112,38 @@ describe('decompose', () => {
       a: 'contains',
       e2: 'file:src/old.ts',
     });
+  });
+
+  test('vcs:fileDelete tombstones the whole file entity (TRL-525)', () => {
+    const store = new EAVStore();
+    const added = applyFileOp(
+      store,
+      makeOp('vcs:fileAdd', {
+        filePath: 'src/gone.ts',
+        contentHash: 'sha256:abc',
+        size: 42,
+        language: 'typescript',
+      }),
+    );
+    const eid = decompose(added).addFacts.find((f) => f.a === 'type')!.e;
+    expect(store.getFactsByEntity(eid).map((f) => f.a).sort()).toEqual(
+      ['contentHash', 'language', 'lastModified', 'path', 'size', 'type'],
+    );
+
+    // The delete names no contentHash, size, language or lastModified.
+    const del = applyFileOp(store, makeOp('vcs:fileDelete', { filePath: 'src/gone.ts' }));
+    expect(decompose(del).deleteEntities).toEqual([eid]);
+    expect(store.getFactsByEntity(eid)).toEqual([]);
+  });
+
+  test('a file re-added after its delete is live again', () => {
+    const store = new EAVStore();
+    applyFileOp(store, makeOp('vcs:fileAdd', { filePath: 'src/back.ts', size: 1 }));
+    applyFileOp(store, makeOp('vcs:fileDelete', { filePath: 'src/back.ts' }));
+    const again = applyFileOp(store, makeOp('vcs:fileAdd', { filePath: 'src/back.ts', size: 2 }));
+    const eid = decompose(again).addFacts.find((f) => f.a === 'type')!.e;
+    const size = store.getFactsByEntity(eid).filter((f) => f.a === 'size').map((f) => f.v);
+    expect(size).toEqual([2]);
   });
 
   test('vcs:fileRename preserves entity identity', () => {

@@ -6,6 +6,17 @@ import { spawnSync } from 'child_process';
 import { fileURLToPath } from 'url';
 import { catchUpLockPath } from '../../src/vcs/catchup-lock.js';
 
+
+/**
+ * A home directory beside the test repo. HOME must not be the repo itself:
+ * `trellis init` refuses to initialize $HOME (6ba3051).
+ */
+function testHome(dir: string): string {
+  const home = `${dir}-home`;
+  mkdirSync(home, { recursive: true });
+  return home;
+}
+
 /**
  * `trellis git journal catch-up` is spawned detached by agent hooks after every
  * tool call. It must exit on its own, skip while another catch-up holds the
@@ -24,7 +35,7 @@ function runCli(args: string[]): { stdout: string; stderr: string; code: number 
   const [bin, pre] = isBun ? [process.execPath, [cliPath]] : ['npx', ['tsx', cliPath]];
   const r = spawnSync(bin, [...pre, ...args, '-p', testDir], {
     cwd: repoRoot,
-    env: { ...process.env, HOME: testDir, NO_COLOR: '1', TRELLIS_LANE_ID: '', TRELLIS_SESSION: '' },
+    env: { ...process.env, HOME: testHome(testDir), NO_COLOR: '1', TRELLIS_LANE_ID: '', TRELLIS_SESSION: '' },
     encoding: 'utf-8',
     // A catch-up that never exits fails here instead of hanging the suite.
     timeout: 60_000,
@@ -46,6 +57,7 @@ beforeAll(() => {
 
 afterAll(() => {
   rmSync(testDir, { recursive: true, force: true });
+  rmSync(`${testDir}-home`, { recursive: true, force: true });
 });
 
 test('catch-up runs, exits by itself, and releases its lock', () => {

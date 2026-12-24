@@ -27,6 +27,7 @@ import {
   type IdentityConfig,
 } from './identity.js';
 import type { IdentityResolver } from './signing-middleware.js';
+import { assertDeclared } from '../lexicon/vocabulary.js';
 
 export const ROOT_DEVICE_ID = 'root';
 export const PAIR_TTL_SECONDS = 5 * 60;
@@ -62,7 +63,13 @@ export interface JoinResponse {
 }
 
 /** Slice C — device identity metadata (docs/planning/device-registry-and-sprite-pairing.md). */
-export type DeviceKind = 'desktop' | 'cli' | 'cloud-sprite' | 'sandbox';
+/** Kinds Trellis itself declares (the built-in `trellis` lexicon). */
+export type BuiltinDeviceKind = 'desktop' | 'cli' | 'cloud-sprite' | 'sandbox';
+/**
+ * A device kind: a built-in, or any value a lexicon declares for `Device.kind`
+ * (ADR 0069). Writes refuse undeclared kinds; see `assertDeviceKind`.
+ */
+export type DeviceKind = BuiltinDeviceKind | (string & {});
 export type DeviceTransport = 'ws' | 'http' | 'iroh';
 export type DeviceSyncState = 'idle' | 'syncing' | 'behind' | 'diverged' | 'offline';
 
@@ -129,6 +136,11 @@ export interface LocalDeviceKey {
 // ---------------------------------------------------------------------------
 // Encoding helpers
 // ---------------------------------------------------------------------------
+
+/** Throw unless a lexicon declares this device kind (ADR 0069). No kind is fine. */
+export function assertDeviceKind(kind: string | undefined): void {
+  if (kind !== undefined) assertDeclared('Device.kind', kind);
+}
 
 export function encodePayload(prefix: string, obj: unknown): string {
   return prefix + Buffer.from(JSON.stringify(obj), 'utf-8').toString('base64url');
@@ -351,6 +363,7 @@ export function registerDevice(
       'No identity — onboard first (`trellis init` first-run) or run `trellis identity init`',
     );
   }
+  assertDeviceKind(record.kind);
   const registry = ensureRegistryFromIdentity(trellisDir, identity);
   const full: DeviceRecord = {
     ...record,
@@ -392,6 +405,7 @@ export function provisionDevice(
     );
   }
   assertEd25519PublicKey(opts.devicePublicKey);
+  assertDeviceKind(opts.kind);
   if (opts.devicePublicKey === identity.publicKey) {
     throw new Error('Refusing to provision the identity root key as a device');
   }
@@ -629,6 +643,7 @@ export function pairJoin(
     );
   }
   assertChallengeValid(challenge);
+  assertDeviceKind(opts?.kind);
 
   // Device key — never touch identity.json
   const deviceIdentity = createIdentity({
@@ -718,6 +733,9 @@ export function pairApprove(
   ) {
     throw new Error('Invalid join response signature');
   }
+
+  // The approving host signs this kind, so it must declare it too.
+  assertDeviceKind(join.kind);
 
   const fingerprint = deviceFingerprint(join.devicePublicKey);
   const deviceId = newId('dev_');

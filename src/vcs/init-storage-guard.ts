@@ -3,7 +3,8 @@
  * @see docs/specs/git-backed-blob-tier-v0.md §3.2
  */
 
-import { existsSync, readFileSync, readdirSync, statSync } from 'fs';
+import { existsSync, readFileSync, readdirSync, realpathSync, statSync } from 'fs';
+import { homedir } from 'os';
 import { join, relative, resolve, sep } from 'path';
 import { DEFAULT_CONFIG } from './types.js';
 
@@ -114,6 +115,18 @@ export function exceedsInitIndexThreshold(
 
 export function hasRepoMarker(rootPath: string): boolean {
   return REPO_MARKERS.some((name) => existsSync(join(rootPath, name)));
+}
+
+/** True when `pathValue` canonicalizes to the current user's home directory. */
+export function isHomePath(pathValue: string): boolean {
+  const canonical = (p: string): string => {
+    try {
+      return realpathSync(p);
+    } catch {
+      return resolve(p);
+    }
+  };
+  return canonical(resolve(pathValue)) === canonical(homedir());
 }
 
 /** Warn when init target looks like an umbrella folder (v0: warn only). */

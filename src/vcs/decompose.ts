@@ -47,6 +47,38 @@ export interface DecomposedOp {
   addLinks: Link[];
   deleteFacts: Fact[];
   deleteLinks: Link[];
+  /**
+   * Entity tombstones (ADR 0071 decision 6, TRL-525). Every fact of each
+   * entity is removed before the op's other deletes and adds, including
+   * attributes the deleting op never names. Links are not touched: the op
+   * deletes the links it means explicitly.
+   */
+  deleteEntities: string[];
+}
+
+/** The store surface `applyDecomposed` needs; structural to avoid an import cycle. */
+export interface DecomposedOpTarget {
+  getFactsByEntity(entity: string): Fact[];
+  deleteFacts(facts: Fact[]): void;
+  deleteLinks(links: Link[]): void;
+  addFacts(facts: Fact[]): void;
+  addLinks(links: Link[]): void;
+}
+
+/**
+ * Apply one decomposed op to a store: entity tombstones, then fact and link
+ * deletes, then adds. The single apply path for every replay and live write,
+ * so a projection change lands everywhere at once.
+ */
+export function applyDecomposed(store: DecomposedOpTarget, d: DecomposedOp): void {
+  for (const e of d.deleteEntities) {
+    const facts = store.getFactsByEntity(e);
+    if (facts.length > 0) store.deleteFacts(facts);
+  }
+  if (d.deleteFacts.length > 0) store.deleteFacts(d.deleteFacts);
+  if (d.deleteLinks.length > 0) store.deleteLinks(d.deleteLinks);
+  if (d.addFacts.length > 0) store.addFacts(d.addFacts);
+  if (d.addLinks.length > 0) store.addLinks(d.addLinks);
 }
 
 function pickFacts(input: unknown): Fact[] {
@@ -105,6 +137,7 @@ export function decompose(op: VcsOp): DecomposedOp {
     addLinks: [],
     deleteFacts: [],
     deleteLinks: [],
+    deleteEntities: [],
   };
 
   const vcs = op.vcs;
@@ -178,7 +211,11 @@ export function decompose(op: VcsOp): DecomposedOp {
       const dir = dirname(vcs.filePath);
       const did = dirEntityIdFromPayload(vcs, dir === '.' ? '' : dir);
 
-      // Remove file entity facts
+      // Remove the whole file entity (TRL-525). Retracting named attributes
+      // leaked every attribute added later: size, lastModified and language
+      // were never retracted, so deleted files stayed live without a type.
+      // The named retracts stay so older readers of these deltas see them.
+      result.deleteEntities.push(eid);
       result.deleteFacts.push(
         { e: eid, a: 'type', v: 'FileNode' },
         { e: eid, a: 'path', v: vcs.filePath },

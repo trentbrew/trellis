@@ -4,6 +4,17 @@ import { join } from 'path';
 import { tmpdir } from 'os';
 import { execSync } from 'child_process';
 
+
+/**
+ * A home directory beside the test repo. HOME must not be the repo itself:
+ * `trellis init` refuses to initialize $HOME (6ba3051).
+ */
+function testHome(dir: string): string {
+  const home = `${dir}-home`;
+  mkdirSync(home, { recursive: true });
+  return home;
+}
+
 let testDir: string;
 
 function runCli(args: string[]): { stdout: string; stderr: string; code: number } {
@@ -11,7 +22,7 @@ function runCli(args: string[]): { stdout: string; stderr: string; code: number 
   try {
     const stdout = execSync(`bun ${cliPath} ${args.join(' ')}`, {
       cwd: testDir,
-      env: { ...process.env, HOME: testDir, NO_COLOR: '1' },
+      env: { ...process.env, HOME: testHome(testDir), NO_COLOR: '1' },
       stdio: 'pipe',
       encoding: 'utf-8',
     });
@@ -33,6 +44,7 @@ beforeEach(() => {
 afterEach(() => {
   if (existsSync(testDir)) {
     rmSync(testDir, { recursive: true, force: true });
+    rmSync(`${testDir}-home`, { recursive: true, force: true });
   }
 });
 
@@ -95,6 +107,6 @@ test('onboarding: post-init log check', () => {
 
 test('onboarding: profile creation (global fallback)', () => {
     runCli(['init', '--no-interactive']);
-    // HOME was testDir, check if profile was shadowed there
-    expect(existsSync(join(testDir, '.trellis', 'profile.json'))).toBe(true);
+    // The global profile lands under HOME, which sits beside the repo.
+    expect(existsSync(join(`${testDir}-home`, '.trellis', 'profile.json'))).toBe(true);
 });

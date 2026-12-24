@@ -14,6 +14,7 @@ export {
   type WipSnapshot,
   type WipOptions,
   type OperatorEngine,
+  type BlockedItem,
 } from './wip.js';
 
 export {
@@ -22,3 +23,15 @@ export {
   type CadenceSignal,
   type CadenceOptions,
 } from './cadence.js';
+
+export {
+  readDecisions,
+  parseDecisionMarkdown,
+  decisionDependents,
+  openDecisionsWithDependents,
+  type DecisionRef,
+  type DecisionStatus,
+  type DecisionDependents,
+  type OpenDecision,
+  type ReadDecisionsOptions,
+} from './decisions.js';

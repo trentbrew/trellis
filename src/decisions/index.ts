@@ -237,6 +237,15 @@ function buildDecision(
     createdAt: get('createdAt'),
     createdBy: get('createdBy'),
     relatedEntities: related,
+    // ADR-shaped fields (ADR 0070 d2). `source` is explicit on entities the
+    // migration wrote, and inferred as `trace` otherwise so pre-existing
+    // decision entities keep their meaning.
+    source: (get('source') as Decision['source']) ?? 'trace',
+    number: str('number'),
+    title: str('title'),
+    status: str('status') as Decision['status'],
+    date: str('date'),
+    adrPath: str('adrPath'),
   };
 }
 
@@ -265,6 +274,14 @@ export function queryDecisions(
     decisions = decisions.filter((d) =>
       regex ? regex.test(d.toolName) : d.toolName === pattern,
     );
+  }
+
+  if (filter?.source) {
+    decisions = decisions.filter((d) => (d.source ?? 'trace') === filter.source);
+  }
+
+  if (filter?.status) {
+    decisions = decisions.filter((d) => d.status === filter.status);
   }
 
   if (filter?.agentId) {
