@@ -7963,9 +7963,12 @@ program
     const extra = command.args ?? [];
     passthrough.push(...extra);
 
+    // Pin the package explicitly: a bare `npx turtlecode` run from a project
+    // whose package.json is named `turtlecode` resolves to that local package
+    // (no bin) and fails with "could not determine executable to run".
     const spawnArgs = turtlecodeBin
       ? [turtlecodeBin, ...passthrough]
-      : ['turtlecode', ...passthrough];
+      : ['--yes', '--package=turtlecode@latest', 'turtlecode', ...passthrough];
     const spawnCmd = turtlecodeBin ? process.execPath : 'npx';
 
     console.log(chalk.green('⚡ Launching Trellis Studio...'));

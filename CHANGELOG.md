@@ -4,6 +4,14 @@ Notable changes by release date and version. See
 [trellis.computer/changelog](https://trellis.computer/changelog) for the public
 site copy.
 
+## trellis [4.3.4] — 2026-12-21
+
+- **fix(cli)** `trellis studio` launches turtlecode with `--package=turtlecode@latest`. A bare `npx turtlecode` resolved to the caller's own package whenever the project was named `turtlecode`, and failed with "could not determine executable to run". 4.3.3 pinned the name without a version, which still failed in that case.
+
+## trellis [4.3.3] — 2026-12-21
+
+- **fix(cli)** pin turtlecode package in studio npx fallback (`f0e155a`)
+
 ## trellis [4.3.1] — 2026-12-21
 
 4.3.0 was tagged but never published: `npm publish` runs the full Node test
