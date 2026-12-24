@@ -85,6 +85,13 @@ export interface SyncHaveMessage {
   heads: Record<string, string>;
   /** Total op count for quick comparison. */
   opCount: number;
+  /**
+   * Set when the sender can pull further pages, so ops pushed in reply may be
+   * paged. Absent from older peers, which ignore `hasMore` and need every op.
+   */
+  pageOps?: number;
+  /** Byte budget to go with `pageOps`. */
+  pageBytes?: number;
 }
 
 /** Request ops we're missing. */
@@ -97,12 +104,21 @@ export interface SyncWantMessage {
   /** Alternatively: request all ops after a given hash. */
   afterHash?: string;
   /**
-   * Maximum ops to return in a single `ops` page (or truncated tail snapshot
-   * when used with room peers).
+   * When set with empty `wantHashes` and no `afterHash`, request a truncated
+   * tail snapshot instead of the full room log (late-joiner catch-up). Not a
+   * page size: rooms answer with the newest ops, which a fresh peer cannot
+   * apply without their ancestors. Use `pageOps` to page.
    */
   maxOps?: number;
-  /** Maximum serialized byte budget for a single `ops` page. */
-  maxBytes?: number;
+  /**
+   * Page the reply: at most this many ops per `ops` message, with `hasMore` and
+   * `nextCursor` to continue. The responder may send fewer. A `want` with
+   * neither `pageOps` nor `pageBytes` comes from a peer that cannot continue,
+   * and is answered in full.
+   */
+  pageOps?: number;
+  /** Page the reply: at most this many serialized op bytes per `ops` message. */
+  pageBytes?: number;
 }
 
 /** Request a truncated tail snapshot from a room peer. */

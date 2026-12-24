@@ -165,6 +165,8 @@ export function registerPeerSyncCommands(program: Command): void {
             (result.pull.remoteTotalOps !== undefined ? `/${result.pull.remoteTotalOps}` : '') +
             (result.pull.abortedReason ? ` (aborted: ${result.pull.abortedReason})` : ''),
         );
+        // Scripts read the exit code: a pull that left ops behind did not succeed.
+        if (result.pull.abortedReason || rejected > 0) exitCode = 1;
       } catch (err) {
         console.error(err instanceof Error ? err.message : String(err));
         exitCode = 1;

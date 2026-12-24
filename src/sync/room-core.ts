@@ -252,7 +252,25 @@ export class SyncRoomCore {
       return this.snapshotDeliveries(peerId, message.maxOps);
     }
 
-    return this.roomOpsDeliveries(peerId, message.afterHash);
+    const deliveries = this.roomOpsDeliveries(peerId, message.afterHash);
+    const awaitsReply =
+      message.pageOps !== undefined || message.pageBytes !== undefined;
+    if (deliveries.length === 0 && awaitsReply) {
+      // A paging peer waits for the last page, so say there is nothing to send.
+      return [
+        {
+          peerId,
+          message: {
+            version: PROTOCOL_VERSION,
+            type: 'ops',
+            peerId: this.roomPeer.id,
+            ops: [],
+            hasMore: false,
+          },
+        },
+      ];
+    }
+    return deliveries;
   }
 
   private async handleOps(

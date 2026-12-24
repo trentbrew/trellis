@@ -11,13 +11,16 @@ import { tmpdir } from 'node:os';
 import { randomUUID } from 'node:crypto';
 
 import {
+  DEFAULT_MAX_BATCH_OPS,
   SyncEngine,
   sliceOpsPage,
 } from '../../src/sync/sync-engine.js';
+import { MemorySyncRoom } from '../../src/sync/memory-room.js';
 import { MemoryTransport } from '../../src/sync/memory-transport.js';
 import { IrohSyncTransport } from '../../src/sync/iroh-transport.js';
 import { TrellisVcsSyncPeer } from '../../src/sync/vcs-sync-peer.js';
 import { TrellisVcsEngine } from '../../src/engine.js';
+import { createVcsOp } from '../../src/vcs/ops.js';
 import type { VcsOp } from '../../src/vcs/types.js';
 import type { SyncMessage, SyncTransport, PeerId } from '../../src/sync/types.js';
 import { PROTOCOL_VERSION } from '../../src/sync/types.js';
@@ -340,6 +343,131 @@ describe('SyncEngine sequential pagination', () => {
 
     await engineA.pushTo('peer-b');
     expect(opsB.map((o) => o.hash)).toEqual(opsA.map((o) => o.hash));
+  });
+});
+
+/** Ops with real hashes, which rooms verify before accepting. */
+async function makeHashedChain(count: number): Promise<VcsOp[]> {
+  const ops: VcsOp[] = [];
+  for (let i = 0; i < count; i++) {
+    ops.push(
+      await createVcsOp('vcs:decisionRecord', {
+        agentId: 'agent:test',
+        previousHash: ops[ops.length - 1]?.hash,
+        vcs: { decisionId: `DEC-${i}`, decisionContext: `op ${i}` },
+      }),
+    );
+  }
+  return ops;
+}
+
+/** Applies ops the way the engine does: an op whose parent is missing is rejected. */
+function causalLog() {
+  const ops: VcsOp[] = [];
+  const known = new Set<string>();
+  const integrate = (incoming: VcsOp[]) => {
+    const rejections: { hash: string; reason: 'missing-dependency' }[] = [];
+    for (const op of incoming) {
+      if (op.previousHash && !known.has(op.previousHash)) {
+        rejections.push({ hash: op.hash, reason: 'missing-dependency' });
+        continue;
+      }
+      ops.push(op);
+      known.add(op.hash);
+    }
+    return { rejections };
+  };
+  return { ops, integrate };
+}
+
+describe('pagination against peers that do not page (TRL-398)', () => {
+  async function roomWith(ops: VcsOp[]) {
+    const room = new MemorySyncRoom('room');
+    const seeder = room.connectPeer('seeder');
+    if (ops.length > 0) {
+      await seeder.send('room', {
+        version: PROTOCOL_VERSION,
+        type: 'ops',
+        peerId: 'seeder',
+        ops,
+      });
+    }
+    expect(room.getOpCount()).toBe(ops.length);
+    const log = causalLog();
+    const fresh = new SyncEngine({
+      localPeerId: 'fresh',
+      transport: room.connectPeer('fresh'),
+      getLocalOps: () => log.ops,
+      onOpsReceived: log.integrate,
+    });
+    return { fresh, log };
+  }
+
+  // More ops than one page, so a tail snapshot would miss their ancestors.
+  const ROOM_OPS = DEFAULT_MAX_BATCH_OPS + 100;
+
+  test('a fresh peer gets every op in a room longer than one page', async () => {
+    const ops = await makeHashedChain(ROOM_OPS);
+
+    const viaPullAll = await roomWith(ops);
+    await viaPullAll.fresh.pullAllFrom('room');
+    expect(viaPullAll.log.ops.length).toBe(ROOM_OPS);
+
+    const viaPaginated = await roomWith(ops);
+    const info = await viaPaginated.fresh.pullPaginated('room', { timeoutMs: 2000 });
+    expect(info.abortedReason).toBeUndefined();
+    expect(viaPaginated.log.ops.length).toBe(ROOM_OPS);
+  });
+
+  test('a paginated pull from an empty room finishes instead of timing out', async () => {
+    const { fresh } = await roomWith([]);
+    const info = await fresh.pullPaginated('room', { timeoutMs: 1000 });
+    expect(info.opsReceived).toBe(0);
+  });
+
+  /** Sends one raw message to a serving engine and collects its `ops` replies. */
+  async function repliesTo(message: SyncMessage, serverOps: VcsOp[]) {
+    const server = new MemoryTransport('server');
+    const old = new MemoryTransport('old');
+    MemoryTransport.connect(server, old);
+    const replies: Extract<SyncMessage, { type: 'ops' }>[] = [];
+    old.onMessage((msg) => {
+      if (msg.type === 'ops') replies.push(msg);
+    });
+    new SyncEngine({
+      localPeerId: 'server',
+      transport: server,
+      getLocalOps: () => serverOps,
+      onOpsReceived: () => {},
+      maxBatchOps: 4,
+    });
+    await old.send('server', message);
+    return replies;
+  }
+
+  test('a peer that sends no page limits gets the full log, on want and on have', async () => {
+    const serverOps = makeChain(11);
+    const base = { version: PROTOCOL_VERSION, peerId: 'old' };
+
+    const want = await repliesTo({ ...base, type: 'want', wantHashes: [] }, serverOps);
+    expect(want.map((m) => m.ops.length)).toEqual([11]);
+
+    const have = await repliesTo(
+      { ...base, type: 'have', heads: { main: 'op-0000' }, opCount: 1 },
+      serverOps,
+    );
+    expect(have.map((m) => m.ops.length)).toEqual([10]);
+  });
+
+  test('the responder never sends a page above its own limit', async () => {
+    const base = { version: PROTOCOL_VERSION, peerId: 'old', type: 'want' as const, wantHashes: [] };
+    const sizeFor = async (limits: { pageOps?: number; pageBytes?: number }) =>
+      (await repliesTo({ ...base, ...limits }, makeChain(11)))[0]!.ops.length;
+
+    expect(await sizeFor({ pageOps: 1000 })).toBe(4);
+    expect(await sizeFor({ pageOps: 0, pageBytes: 0 })).toBe(4);
+    expect(await sizeFor({ pageBytes: 1024 * 1024 })).toBe(4);
+    expect(await sizeFor({ pageOps: 2 })).toBe(2); // a smaller request is honored
   });
 });
 

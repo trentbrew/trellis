@@ -205,6 +205,8 @@ export class SyncEngine {
       peerId: this.localPeerId,
       heads,
       opCount: ops.length,
+      pageOps: this.maxBatchOps,
+      pageBytes: this.maxBatchBytes,
     });
   }
 
@@ -225,8 +227,8 @@ export class SyncEngine {
       peerId: this.localPeerId,
       wantHashes: [],
       afterHash: lastHash,
-      maxOps: this.maxBatchOps,
-      maxBytes: this.maxBatchBytes,
+      pageOps: this.maxBatchOps,
+      pageBytes: this.maxBatchBytes,
     });
   }
 
@@ -239,8 +241,8 @@ export class SyncEngine {
       type: 'want',
       peerId: this.localPeerId,
       wantHashes: [],
-      maxOps: this.maxBatchOps,
-      maxBytes: this.maxBatchBytes,
+      pageOps: this.maxBatchOps,
+      pageBytes: this.maxBatchBytes,
     });
   }
 
@@ -298,8 +300,8 @@ export class SyncEngine {
           peerId: this.localPeerId,
           wantHashes: [],
           afterHash: opts?.afterHash,
-          maxOps,
-          maxBytes,
+          pageOps: maxOps,
+          pageBytes: maxBytes,
         })
         .catch((err) => {
           if (this.activePulls.get(peerId) === session) {
@@ -548,8 +550,8 @@ export class SyncEngine {
           peerId: this.localPeerId,
           wantHashes: [],
           afterHash,
-          maxOps: this.maxBatchOps,
-          maxBytes: this.maxBatchBytes,
+          pageOps: this.maxBatchOps,
+          pageBytes: this.maxBatchBytes,
         });
         return;
       }
@@ -561,24 +563,20 @@ export class SyncEngine {
         version: PROTOCOL_VERSION,
         peerId: this.localPeerId,
         wantHashes: [],
-        maxOps: this.maxBatchOps,
-        maxBytes: this.maxBatchBytes,
+        pageOps: this.maxBatchOps,
+        pageBytes: this.maxBatchBytes,
       });
       return;
     }
 
-    // Check if we have ops they don't — push first bounded page; receiver will
-    // pull remaining pages sequentially via `want(afterHash: nextCursor)`.
+    // Check if we have ops they don't — push them. A receiver that can page gets
+    // the first page and pulls the rest via `want(afterHash: nextCursor)`.
     const peerOpCount = msg.opCount;
     if (localCount > peerOpCount) {
       const tail = this.opsReader
         ? opsTailFromCount(this.opsReader, peerOpCount)
         : localOps!.slice(peerOpCount);
-      const { page, hasMore, nextCursor } = sliceOpsPage(
-        tail,
-        this.maxBatchOps,
-        this.maxBatchBytes,
-      );
+      const { page, hasMore, nextCursor } = this.pageFor(msg, tail);
       await this.sendOpsMessage(msg.peerId, page, {
         hasMore,
         nextCursor,
@@ -610,24 +608,35 @@ export class SyncEngine {
       opsToSend = this.opsReader ? this.opsReader.all() : this.getLocalOps();
     }
 
-    const limitOps = msg.maxOps ?? this.maxBatchOps;
-    const limitBytes = msg.maxBytes ?? this.maxBatchBytes;
-    const { page, hasMore, nextCursor } = sliceOpsPage(
-      opsToSend,
-      limitOps,
-      limitBytes,
-    );
+    const { page, hasMore, nextCursor } = this.pageFor(msg, opsToSend);
     const { totalOps, headHash } = this.getLocalSummary();
-    const isPaginatedRequest =
-      msg.maxOps !== undefined || msg.maxBytes !== undefined;
 
     await this.sendOpsMessage(msg.peerId, page, {
       hasMore,
       nextCursor,
       totalOps,
       headHash,
-      allowEmpty: isPaginatedRequest,
+      allowEmpty: canPage(msg),
     });
+  }
+
+  /**
+   * The part of `ops` to send in reply to `msg`. A peer that did not ask for
+   * pages ignores `hasMore`, so it gets everything; truncating it would strand
+   * it on page one, since its next pull starts over. Otherwise the smaller of
+   * the two sides' limits wins, so a requester cannot make us build a frame
+   * above our own cap.
+   */
+  private pageFor(
+    msg: PageLimits,
+    ops: VcsOp[],
+  ): ReturnType<typeof sliceOpsPage> {
+    if (!canPage(msg)) return { page: ops, hasMore: false };
+    return sliceOpsPage(
+      ops,
+      smallerLimit(msg.pageOps, this.maxBatchOps),
+      smallerLimit(msg.pageBytes, this.maxBatchBytes),
+    );
   }
 
   private async handleOps(
@@ -771,8 +780,8 @@ export class SyncEngine {
         peerId: this.localPeerId,
         wantHashes: [],
         afterHash: cursor,
-        maxOps: session?.maxOps ?? this.maxBatchOps,
-        maxBytes: session?.maxBytes ?? this.maxBatchBytes,
+        pageOps: session?.maxOps ?? this.maxBatchOps,
+        pageBytes: session?.maxBytes ?? this.maxBatchBytes,
       });
       return;
     }
@@ -813,6 +822,19 @@ function opsTailFromCount(reader: LocalOpsReader, startIndex: number): VcsOp[] {
   if (startIndex <= 0) return reader.all();
   const anchor = reader.getOpAtIndex(startIndex - 1);
   return anchor ? reader.opsAfter(anchor.hash) : reader.all();
+}
+
+type PageLimits = { pageOps?: number; pageBytes?: number };
+
+/** Whether the peer that sent `msg` understands `hasMore` / `nextCursor`. */
+function canPage(msg: PageLimits): boolean {
+  return msg.pageOps !== undefined || msg.pageBytes !== undefined;
+}
+
+/** The tighter of two limits, where a missing or non-positive one means "none". */
+function smallerLimit(a: number | undefined, b: number | undefined): number {
+  const limit = (n: number | undefined) => (n && n > 0 ? n : Number.POSITIVE_INFINITY);
+  return Math.min(limit(a), limit(b));
 }
 
 /**

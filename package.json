@@ -470,7 +470,7 @@
     "check": "tsc -p tsconfig.build.json --noEmit --pretty false",
     "sensitive-scan": "node scripts/scan-sensitive.mjs --all",
     "formula-unit": "vitest run test/formula/runner.test.ts",
-    "test": "vitest run test/core test/cms test/formula test/vcs test/git test/p2 test/p3 test/p4 test/p5 test/p6 test/p7 test/client test/realtime test/schema test/server test/cloud test/engine.test.ts test/cli test/plan test/ui test/llm test/blobs test/sync/sync-checkpoint.test.ts",
+    "test": "vitest run test/core test/cms test/formula test/vcs test/git test/p2 test/p3 test/p4 test/p5 test/p6 test/p7 test/client test/realtime test/schema test/server test/cloud test/engine.test.ts test/cli test/plan test/ui test/llm test/blobs test/sync/sync-checkpoint.test.ts test/sync/sync-pagination.test.ts",
     "test:e2e": "playwright test",
     "test:ship": "vitest run test/vcs/init-config-defaults.test.ts test/vcs/phase2-coordination.test.ts test/git/git-sync.test.ts test/ui/lanes-snapshot.test.ts test/engine.test.ts",
     "test:all": "vitest run",
