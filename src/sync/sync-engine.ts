@@ -26,6 +26,53 @@ import {
 import { DEFAULT_SNAPSHOT_MAX_OPS } from './room-core.js';
 import { reconcile, findForkPoint, type ReconcileResult } from './reconciler.js';
 
+/** Default maximum ops per `ops` wire page. */
+export const DEFAULT_MAX_BATCH_OPS = 500;
+/** Default maximum serialized byte budget per `ops` wire page (2 MiB, well below Iroh's 16 MiB cap). */
+export const DEFAULT_MAX_BATCH_BYTES = 2 * 1024 * 1024;
+
+/** Terminal rejection reasons that should abort further paginated pulling from a peer. */
+const ABORT_PULL_REASONS = new Set<NackReason>([
+  'unknown-signer',
+  'invalid-signature',
+  'unauthorized',
+  'rate_limited',
+  'protocol-version',
+]);
+
+/** Summary emitted when a paginated pull session finishes or aborts. */
+export interface PullCompleteInfo {
+  peerId: string;
+  pages: number;
+  opsReceived: number;
+  remoteHeadHash?: string;
+  remoteTotalOps?: number;
+  abortedReason?: string;
+}
+
+export interface PullPaginatedOptions {
+  /** Start strictly after this op hash (omit to pull from the start of the remote log). */
+  afterHash?: string;
+  /** Per-page op count cap (defaults to SyncEngine's `maxBatchOps`). */
+  maxOps?: number;
+  /** Per-page byte budget (defaults to SyncEngine's `maxBatchBytes`). */
+  maxBytes?: number;
+  /** Optional wall-clock timeout in ms (0 or omitted = no engine-level timeout). */
+  timeoutMs?: number;
+}
+
+interface ActivePullSession {
+  peerId: string;
+  maxOps: number;
+  maxBytes: number;
+  pages: number;
+  opsReceived: number;
+  seenCursors: Set<string>;
+  timer?: ReturnType<typeof setTimeout>;
+  resolve: (info: PullCompleteInfo) => void;
+  reject: (err: Error) => void;
+}
+
 // ---------------------------------------------------------------------------
 // Op-received result
 // ---------------------------------------------------------------------------
@@ -90,7 +137,12 @@ export class SyncEngine {
   private onDeviceRevoked?: (
     msg: SyncDeviceRevokedMessage,
   ) => void | Promise<void>;
+  private onPullComplete?: (info: PullCompleteInfo) => void | Promise<void>;
   private branchPolicy: BranchPolicy;
+  private maxBatchOps: number;
+  private maxBatchBytes: number;
+  private activePulls = new Map<string, ActivePullSession>();
+  private passiveSeenCursors = new Map<string, Set<string>>();
 
   constructor(opts: {
     localPeerId: string;
@@ -104,7 +156,10 @@ export class SyncEngine {
     onDeviceRevoked?: (
       msg: SyncDeviceRevokedMessage,
     ) => void | Promise<void>;
+    onPullComplete?: (info: PullCompleteInfo) => void | Promise<void>;
     branchPolicy?: BranchPolicy;
+    maxBatchOps?: number;
+    maxBatchBytes?: number;
   }) {
     this.localPeerId = opts.localPeerId;
     this.transport = opts.transport;
@@ -113,7 +168,10 @@ export class SyncEngine {
     this.onOpsReceived = opts.onOpsReceived;
     this.onNackReceived = opts.onNackReceived;
     this.onDeviceRevoked = opts.onDeviceRevoked;
+    this.onPullComplete = opts.onPullComplete;
     this.branchPolicy = opts.branchPolicy ?? { linear: true };
+    this.maxBatchOps = opts.maxBatchOps ?? DEFAULT_MAX_BATCH_OPS;
+    this.maxBatchBytes = opts.maxBatchBytes ?? DEFAULT_MAX_BATCH_BYTES;
 
     this.state = {
       localPeerId: opts.localPeerId,
@@ -154,8 +212,12 @@ export class SyncEngine {
    * Request ops from a peer.
    */
   async pullFrom(peerId: string): Promise<void> {
-    const ops = this.getLocalOps();
-    const lastHash = ops.length > 0 ? ops[ops.length - 1].hash : undefined;
+    const lastHash = this.opsReader
+      ? this.opsReader.lastOp()?.hash
+      : (() => {
+          const ops = this.getLocalOps();
+          return ops.length > 0 ? ops[ops.length - 1].hash : undefined;
+        })();
 
     await this.transport.send(peerId, {
       version: PROTOCOL_VERSION,
@@ -163,6 +225,8 @@ export class SyncEngine {
       peerId: this.localPeerId,
       wantHashes: [],
       afterHash: lastHash,
+      maxOps: this.maxBatchOps,
+      maxBytes: this.maxBatchBytes,
     });
   }
 
@@ -175,6 +239,75 @@ export class SyncEngine {
       type: 'want',
       peerId: this.localPeerId,
       wantHashes: [],
+      maxOps: this.maxBatchOps,
+      maxBytes: this.maxBatchBytes,
+    });
+  }
+
+  /**
+   * Sequentially pull all missing ops from a peer, one bounded page per
+   * `want -> ops -> ack` round-trip, resolving when the peer signals
+   * `hasMore: false` (or aborting on terminal rejection/cursor loop/timeout).
+   *
+   * Because only one `ops` page is in flight at a time, batches cannot arrive
+   * out of order even over per-message QUIC connections (IrohSyncTransport),
+   * preventing false `missing-dependency` rejections and premature exit.
+   */
+  async pullPaginated(
+    peerId: string,
+    opts?: PullPaginatedOptions,
+  ): Promise<PullCompleteInfo> {
+    const existing = this.activePulls.get(peerId);
+    if (existing) {
+      if (existing.timer) clearTimeout(existing.timer);
+      this.activePulls.delete(peerId);
+      existing.reject(new Error(`Superseded by a new pullPaginated(${peerId}) call`));
+    }
+
+    const maxOps = opts?.maxOps ?? this.maxBatchOps;
+    const maxBytes = opts?.maxBytes ?? this.maxBatchBytes;
+
+    return new Promise<PullCompleteInfo>((resolve, reject) => {
+      const session: ActivePullSession = {
+        peerId,
+        maxOps,
+        maxBytes,
+        pages: 0,
+        opsReceived: 0,
+        seenCursors: new Set(opts?.afterHash ? [opts.afterHash] : []),
+        resolve,
+        reject,
+      };
+
+      if (opts?.timeoutMs && opts.timeoutMs > 0) {
+        session.timer = setTimeout(() => {
+          if (this.activePulls.get(peerId) !== session) return;
+          this.activePulls.delete(peerId);
+          reject(new Error(`Timed out pulling ops from ${peerId} after ${opts.timeoutMs}ms (received ${session.opsReceived} ops across ${session.pages} pages)`));
+        }, opts.timeoutMs);
+      }
+
+      // Register BEFORE sending so synchronous transports (MemoryTransport)
+      // see the active session inside handleOps.
+      this.activePulls.set(peerId, session);
+
+      this.transport
+        .send(peerId, {
+          version: PROTOCOL_VERSION,
+          type: 'want',
+          peerId: this.localPeerId,
+          wantHashes: [],
+          afterHash: opts?.afterHash,
+          maxOps,
+          maxBytes,
+        })
+        .catch((err) => {
+          if (this.activePulls.get(peerId) === session) {
+            if (session.timer) clearTimeout(session.timer);
+            this.activePulls.delete(peerId);
+            reject(err instanceof Error ? err : new Error(String(err)));
+          }
+        });
     });
   }
 
@@ -208,17 +341,75 @@ export class SyncEngine {
    * that emit `ops` (sendOps, handleHave, handleWant) route through here so
    * pendingAcks reflects every outbound op uniformly.
    */
-  private async sendOpsMessage(peerId: string, ops: VcsOp[]): Promise<void> {
-    if (ops.length === 0) return;
+  private async sendOpsMessage(
+    peerId: string,
+    ops: VcsOp[],
+    meta?: {
+      hasMore?: boolean;
+      nextCursor?: string;
+      totalOps?: number;
+      headHash?: string;
+      allowEmpty?: boolean;
+    },
+  ): Promise<void> {
+    if (ops.length === 0 && !meta?.allowEmpty) return;
     for (const op of ops) {
       this.state.pendingAcks.add(op.hash);
     }
-    await this.transport.send(peerId, {
+    const payload: Extract<SyncMessage, { type: 'ops' }> = {
       version: PROTOCOL_VERSION,
       type: 'ops',
       peerId: this.localPeerId,
       ops,
-    });
+    };
+    if (meta?.hasMore !== undefined) payload.hasMore = meta.hasMore;
+    if (meta?.nextCursor !== undefined) payload.nextCursor = meta.nextCursor;
+    if (meta?.totalOps !== undefined) payload.totalOps = meta.totalOps;
+    if (meta?.headHash !== undefined) payload.headHash = meta.headHash;
+    await this.transport.send(peerId, payload);
+  }
+
+  private getLocalSummary(): { totalOps: number; headHash?: string } {
+    if (this.opsReader) {
+      return {
+        totalOps: this.opsReader.count(),
+        headHash: this.opsReader.lastOp()?.hash,
+      };
+    }
+    const ops = this.getLocalOps();
+    return {
+      totalOps: ops.length,
+      headHash: ops.length > 0 ? ops[ops.length - 1].hash : undefined,
+    };
+  }
+
+  private async finishPullSession(
+    peerId: string,
+    info: Omit<PullCompleteInfo, 'peerId' | 'pages' | 'opsReceived'>,
+  ): Promise<void> {
+    this.passiveSeenCursors.delete(peerId);
+    const session = this.activePulls.get(peerId);
+    if (session) {
+      if (session.timer) clearTimeout(session.timer);
+      this.activePulls.delete(peerId);
+      const result: PullCompleteInfo = {
+        peerId,
+        pages: session.pages,
+        opsReceived: session.opsReceived,
+        ...info,
+      };
+      session.resolve(result);
+      await this.onPullComplete?.(result);
+      return;
+    }
+    if (this.onPullComplete) {
+      await this.onPullComplete({
+        peerId,
+        pages: 1,
+        opsReceived: 0,
+        ...info,
+      });
+    }
   }
 
   /**
@@ -349,7 +540,7 @@ export class SyncEngine {
         ? this.opsReader.has(hash)
         : localOps!.some((o) => o.hash === hash);
       if (!localHasHash) {
-        // Peer is ahead — request their ops
+        // Peer is ahead — request their ops (bounded per page)
         const afterHash = msg.opCount > localCount ? undefined : lastHash;
         await this.transport.send(msg.peerId, {
           version: PROTOCOL_VERSION,
@@ -357,6 +548,8 @@ export class SyncEngine {
           peerId: this.localPeerId,
           wantHashes: [],
           afterHash,
+          maxOps: this.maxBatchOps,
+          maxBytes: this.maxBatchBytes,
         });
         return;
       }
@@ -368,19 +561,30 @@ export class SyncEngine {
         version: PROTOCOL_VERSION,
         peerId: this.localPeerId,
         wantHashes: [],
+        maxOps: this.maxBatchOps,
+        maxBytes: this.maxBatchBytes,
       });
       return;
     }
 
-    // Check if we have ops they don't — push them
+    // Check if we have ops they don't — push first bounded page; receiver will
+    // pull remaining pages sequentially via `want(afterHash: nextCursor)`.
     const peerOpCount = msg.opCount;
     if (localCount > peerOpCount) {
-      // Bounded: ops after the peer's known count. With a reader this is a
-      // tail read; without one, fall back to a slice of the full array.
       const tail = this.opsReader
         ? opsTailFromCount(this.opsReader, peerOpCount)
         : localOps!.slice(peerOpCount);
-      await this.sendOpsMessage(msg.peerId, tail);
+      const { page, hasMore, nextCursor } = sliceOpsPage(
+        tail,
+        this.maxBatchOps,
+        this.maxBatchBytes,
+      );
+      await this.sendOpsMessage(msg.peerId, page, {
+        hasMore,
+        nextCursor,
+        totalOps: localCount,
+        headHash: lastHash,
+      });
     }
   }
 
@@ -403,17 +607,56 @@ export class SyncEngine {
       const wanted = new Set(msg.wantHashes);
       opsToSend = localOps.filter((o) => wanted.has(o.hash));
     } else {
-      opsToSend = this.getLocalOps();
+      opsToSend = this.opsReader ? this.opsReader.all() : this.getLocalOps();
     }
 
-    await this.sendOpsMessage(msg.peerId, opsToSend);
+    const limitOps = msg.maxOps ?? this.maxBatchOps;
+    const limitBytes = msg.maxBytes ?? this.maxBatchBytes;
+    const { page, hasMore, nextCursor } = sliceOpsPage(
+      opsToSend,
+      limitOps,
+      limitBytes,
+    );
+    const { totalOps, headHash } = this.getLocalSummary();
+    const isPaginatedRequest =
+      msg.maxOps !== undefined || msg.maxBytes !== undefined;
+
+    await this.sendOpsMessage(msg.peerId, page, {
+      hasMore,
+      nextCursor,
+      totalOps,
+      headHash,
+      allowEmpty: isPaginatedRequest,
+    });
   }
 
   private async handleOps(
     msg: Extract<SyncMessage, { type: 'ops' }>,
   ): Promise<void> {
-    if (msg.ops.length === 0) return;
+    const session = this.activePulls.get(msg.peerId);
+    if (session) {
+      session.pages += 1;
+      session.opsReceived += msg.ops.length;
+    }
 
+    if (msg.ops.length === 0) {
+      this.state.lastSync.set(msg.peerId, new Date().toISOString());
+      if (msg.hasMore) {
+        await this.finishPullSession(msg.peerId, {
+          remoteHeadHash: msg.headHash,
+          remoteTotalOps: msg.totalOps,
+          abortedReason: 'empty-page-with-hasMore',
+        });
+      } else {
+        await this.finishPullSession(msg.peerId, {
+          remoteHeadHash: msg.headHash,
+          remoteTotalOps: msg.totalOps,
+        });
+      }
+      return;
+    }
+
+    let newOpsCount = 0;
     let result: OpsReceivedResult | undefined;
     if (this.branchPolicy.linear) {
       // Linear mode: pre-filter dupes, hand new ops to the integrator.
@@ -424,12 +667,14 @@ export class SyncEngine {
             const localHashes = new Set(localOps.map((o) => o.hash));
             return msg.ops.filter((o) => !localHashes.has(o.hash));
           })();
+      newOpsCount = newOps.length;
       if (newOps.length > 0) {
         result = (await this.onOpsReceived(newOps)) ?? undefined;
       }
     } else {
       // CRDT mode: reconcile divergent streams, hand uniqueToB to integrator.
       const reconciled = this.reconcileWith(msg.ops);
+      newOpsCount = reconciled.uniqueToB.length;
       if (reconciled.uniqueToB.length > 0) {
         result = (await this.onOpsReceived(reconciled.uniqueToB)) ?? undefined;
       }
@@ -479,6 +724,64 @@ export class SyncEngine {
     }
 
     this.state.lastSync.set(msg.peerId, new Date().toISOString());
+
+    // Stop early if every new op in the page failed a terminal trust/auth gate
+    // (e.g., unknown-signer on an unpaired peer) rather than pulling 20+ doomed pages.
+    if (
+      newOpsCount > 0 &&
+      rejections.length >= newOpsCount &&
+      rejections.every((r) => ABORT_PULL_REASONS.has(r.reason))
+    ) {
+      await this.finishPullSession(msg.peerId, {
+        remoteHeadHash: msg.headHash,
+        remoteTotalOps: msg.totalOps,
+        abortedReason: rejections[0].reason,
+      });
+      return;
+    }
+
+    // Sequential pull-driven continuation: ONLY request the next page AFTER
+    // the current page has been integrated and ack'd.
+    if (msg.hasMore) {
+      const cursor = msg.nextCursor ?? msg.ops[msg.ops.length - 1]?.hash;
+      const seen =
+        session?.seenCursors ??
+        (() => {
+          let s = this.passiveSeenCursors.get(msg.peerId);
+          if (!s) {
+            s = new Set();
+            this.passiveSeenCursors.set(msg.peerId, s);
+          }
+          return s;
+        })();
+
+      if (!cursor || seen.has(cursor)) {
+        await this.finishPullSession(msg.peerId, {
+          remoteHeadHash: msg.headHash,
+          remoteTotalOps: msg.totalOps,
+          abortedReason: !cursor ? 'missing-next-cursor' : 'repeated-cursor',
+        });
+        return;
+      }
+      seen.add(cursor);
+
+      await this.transport.send(msg.peerId, {
+        version: PROTOCOL_VERSION,
+        type: 'want',
+        peerId: this.localPeerId,
+        wantHashes: [],
+        afterHash: cursor,
+        maxOps: session?.maxOps ?? this.maxBatchOps,
+        maxBytes: session?.maxBytes ?? this.maxBatchBytes,
+      });
+      return;
+    }
+
+    // Terminal page (`hasMore` absent or false): converge pull session.
+    await this.finishPullSession(msg.peerId, {
+      remoteHeadHash: msg.headHash,
+      remoteTotalOps: msg.totalOps,
+    });
   }
 
   private handleAck(msg: Extract<SyncMessage, { type: 'ack' }>): void {
@@ -510,4 +813,37 @@ function opsTailFromCount(reader: LocalOpsReader, startIndex: number): VcsOp[] {
   if (startIndex <= 0) return reader.all();
   const anchor = reader.getOpAtIndex(startIndex - 1);
   return anchor ? reader.opsAfter(anchor.hash) : reader.all();
+}
+
+/**
+ * Slice a single wire page bounded by both op count and serialized byte budget.
+ * Always emits at least 1 op when `ops` is non-empty so an oversized single op
+ * cannot stall pagination into an empty-page loop.
+ */
+export function sliceOpsPage(
+  ops: VcsOp[],
+  maxOps: number,
+  maxBytes: number,
+): { page: VcsOp[]; hasMore: boolean; nextCursor?: string } {
+  if (ops.length === 0) return { page: [], hasMore: false };
+  const safeMaxOps = maxOps > 0 ? maxOps : ops.length;
+  const safeMaxBytes = maxBytes > 0 ? maxBytes : Number.POSITIVE_INFINITY;
+
+  const page: VcsOp[] = [];
+  let bytes = 0;
+  for (let i = 0; i < ops.length; i++) {
+    const op = ops[i];
+    const opBytes = Buffer.byteLength(JSON.stringify(op), 'utf8') + 1;
+    if (page.length > 0 && (page.length >= safeMaxOps || bytes + opBytes > safeMaxBytes)) {
+      return {
+        page,
+        hasMore: true,
+        nextCursor: page[page.length - 1].hash,
+      };
+    }
+    page.push(op);
+    bytes += opBytes;
+  }
+
+  return { page, hasMore: false };
 }

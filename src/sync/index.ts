@@ -37,11 +37,18 @@ export { reconcile, findForkPoint } from './reconciler.js';
 
 export type { ReconcileResult, ReconcileConflict } from './reconciler.js';
 
-export { SyncEngine } from './sync-engine.js';
+export {
+  SyncEngine,
+  DEFAULT_MAX_BATCH_OPS,
+  DEFAULT_MAX_BATCH_BYTES,
+  sliceOpsPage,
+} from './sync-engine.js';
 export type {
   OpsReceivedRejection,
   OpsReceivedResult,
   LocalOpsReader,
+  PullCompleteInfo,
+  PullPaginatedOptions,
 } from './sync-engine.js';
 export { createSqliteLocalOpsReader } from './sqlite-ops-reader.js';
 

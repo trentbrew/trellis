@@ -17,10 +17,12 @@ import { readFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { TrellisVcsEngine } from '../engine.js';
 import { IrohSyncTransport } from '../sync/iroh-transport.js';
+import {
+  DEFAULT_MAX_BATCH_BYTES,
+  DEFAULT_MAX_BATCH_OPS,
+} from '../sync/sync-engine.js';
 import { TrellisVcsSyncPeer } from '../sync/vcs-sync-peer.js';
 import { resolveRepoRoot } from './repo-path.js';
-
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /**
  * Stable 32-byte Iroh secret key for this repo. Derived from the repo identity
@@ -75,7 +77,9 @@ export function registerPeerSyncCommands(program: Command): void {
     .command('serve')
     .description('Bind an endpoint, print the ticket, and serve ops to peers')
     .option('--timeout <seconds>', 'Serve for this many seconds (0 = until interrupted)', '120')
-    .action(async (opts: { timeout: string }) => {
+    .option('--max-ops <count>', 'Max ops per wire page', String(DEFAULT_MAX_BATCH_OPS))
+    .option('--max-bytes <bytes>', 'Max byte budget per wire page', String(DEFAULT_MAX_BATCH_BYTES))
+    .action(async (opts: { timeout: string; maxOps: string; maxBytes: string }) => {
       const rootPath = resolveRepoRoot();
       const engine = openEngine(rootPath);
       const transport = await IrohSyncTransport.create({
@@ -85,6 +89,8 @@ export function registerPeerSyncCommands(program: Command): void {
         peerId: transport.localId(),
         engine,
         transport,
+        maxBatchOps: Number(opts.maxOps),
+        maxBatchBytes: Number(opts.maxBytes),
         onIntegrate: (r) => {
           console.log(`integrated applied=${r.applied} rejected=${countRejected(r)}`);
         },
@@ -108,9 +114,11 @@ export function registerPeerSyncCommands(program: Command): void {
     .command('pull')
     .description("Connect to a peer ticket and pull its ops into this repo")
     .requiredOption('--ticket <ticket>', 'Peer ticket (from `trellis sync ticket` / `serve`)')
-    .option('--peer-id <id>', 'Peer endpoint id (peer naming; defaults to "remote")')
-    .option('--timeout <seconds>', 'Max seconds to wait for integration', '15')
-    .action(async (opts: { ticket: string; peerId?: string; timeout: string }) => {
+    .option('--peer-id <id>', 'Peer endpoint id (defaults to endpoint id inside --ticket)')
+    .option('--timeout <seconds>', 'Max seconds to wait for paginated convergence', '60')
+    .option('--max-ops <count>', 'Max ops per wire page', String(DEFAULT_MAX_BATCH_OPS))
+    .option('--max-bytes <bytes>', 'Max byte budget per wire page', String(DEFAULT_MAX_BATCH_BYTES))
+    .action(async (opts: { ticket: string; peerId?: string; timeout: string; maxOps: string; maxBytes: string }) => {
       const rootPath = resolveRepoRoot();
       const engine = openEngine(rootPath);
       const before = engine.getOpCount();
@@ -122,10 +130,14 @@ export function registerPeerSyncCommands(program: Command): void {
       let rejected = 0;
       let unattributed = 0;
       const reasons = new Map<string, number>();
+      const maxBatchOps = Number(opts.maxOps);
+      const maxBatchBytes = Number(opts.maxBytes);
       const peer = new TrellisVcsSyncPeer({
         peerId: transport.localId(),
         engine,
         transport,
+        maxBatchOps,
+        maxBatchBytes,
         onIntegrate: (r) => {
           applied += r.applied;
           rejected += countRejected(r);
@@ -136,20 +148,26 @@ export function registerPeerSyncCommands(program: Command): void {
         },
       });
 
-      const peerId = opts.peerId ?? 'remote';
+      const peerId = opts.peerId ?? IrohSyncTransport.endpointIdFromTicket(opts.ticket);
       await transport.connectToPeer(opts.ticket, peerId, peerId);
       console.log(`endpoint ${transport.localId()}`);
       console.log(`pulling from ${peerId}`);
 
-      await peer.pullFrom(peerId);
-
-      const deadline = Date.now() + Number(opts.timeout) * 1000;
-      while (Date.now() < deadline) {
-        await sleep(250);
-        if (applied > 0 && engine.getOpCount() > before) {
-          await sleep(500); // let trailing batches land
-          break;
-        }
+      let exitCode = 0;
+      try {
+        const result = await peer.pullPaginated(peerId, {
+          maxOps: maxBatchOps,
+          maxBytes: maxBatchBytes,
+          timeoutMs: Number(opts.timeout) * 1000,
+        });
+        console.log(
+          `pages ${result.pull.pages} received ${result.pull.opsReceived}` +
+            (result.pull.remoteTotalOps !== undefined ? `/${result.pull.remoteTotalOps}` : '') +
+            (result.pull.abortedReason ? ` (aborted: ${result.pull.abortedReason})` : ''),
+        );
+      } catch (err) {
+        console.error(err instanceof Error ? err.message : String(err));
+        exitCode = 1;
       }
 
       const after = engine.getOpCount();
@@ -161,6 +179,6 @@ export function registerPeerSyncCommands(program: Command): void {
       if (unattributed > 0) console.log(`unattributed ${unattributed} (unsigned)`);
       console.log(`ops ${before} -> ${after}`);
       await transport.close();
-      process.exit(0);
+      process.exit(exitCode);
     });
 }

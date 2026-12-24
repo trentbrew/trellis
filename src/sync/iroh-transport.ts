@@ -99,6 +99,13 @@ export class IrohSyncTransport implements SyncTransport {
   }
 
   /**
+   * Extract the canonical remote EndpointId from a ticket string.
+   */
+  static endpointIdFromTicket(ticketStr: string): string {
+    return EndpointTicket.fromString(ticketStr).endpointAddr().id().toString();
+  }
+
+  /**
    * Connect to a remote peer by ticket string.
    */
   async connectToPeer(
@@ -109,6 +116,11 @@ export class IrohSyncTransport implements SyncTransport {
     const addr = EndpointTicket.fromString(ticketStr).endpointAddr();
     this.peerAddrs.set(peerId, addr);
     this.peerNames.set(peerId, peerName ?? peerId);
+    const canonicalId = addr.id().toString();
+    if (canonicalId !== peerId && !this.peerAddrs.has(canonicalId)) {
+      this.peerAddrs.set(canonicalId, addr);
+      this.peerNames.set(canonicalId, peerName ?? canonicalId);
+    }
   }
 
   /**

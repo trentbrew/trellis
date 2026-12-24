@@ -97,10 +97,12 @@ export interface SyncWantMessage {
   /** Alternatively: request all ops after a given hash. */
   afterHash?: string;
   /**
-   * When set with empty `wantHashes` and no `afterHash`, request a truncated
-   * tail snapshot instead of the full room log (late-joiner catch-up).
+   * Maximum ops to return in a single `ops` page (or truncated tail snapshot
+   * when used with room peers).
    */
   maxOps?: number;
+  /** Maximum serialized byte budget for a single `ops` page. */
+  maxBytes?: number;
 }
 
 /** Request a truncated tail snapshot from a room peer. */
@@ -135,6 +137,14 @@ export interface SyncOpsMessage {
   type: 'ops';
   peerId: string;
   ops: VcsOp[];
+  /** True when the sender has additional ops beyond this page. */
+  hasMore?: boolean;
+  /** Cursor hash to send as `afterHash` in the next `want` request. */
+  nextCursor?: string;
+  /** Sender's current total op count (for progress/convergence). */
+  totalOps?: number;
+  /** Sender's current head hash (for exact convergence verification). */
+  headHash?: string;
 }
 
 /** Acknowledge receipt. */

@@ -2,7 +2,13 @@ import type {
   IntegrateOpsResult,
   TrellisVcsEngine,
 } from '../engine.js';
-import { SyncEngine, type OpsReceivedRejection, type LocalOpsReader } from './sync-engine.js';
+import {
+  SyncEngine,
+  type OpsReceivedRejection,
+  type LocalOpsReader,
+  type PullCompleteInfo,
+  type PullPaginatedOptions,
+} from './sync-engine.js';
 import type {
   BranchPolicy,
   NackReason,
@@ -24,6 +30,12 @@ export interface TrellisVcsSyncPeerOptions {
    * message. Omit to keep the classic `engine.getOps()` behavior.
    */
   opsReader?: LocalOpsReader;
+  /** Maximum ops per paginated `ops` frame (defaults to SyncEngine default). */
+  maxBatchOps?: number;
+  /** Maximum serialized byte budget per paginated `ops` frame (defaults to 2 MiB). */
+  maxBatchBytes?: number;
+  /** Callback fired when a paginated pull finishes or aborts. */
+  onPullComplete?: (info: PullCompleteInfo) => void | Promise<void>;
 }
 
 /**
@@ -92,7 +104,10 @@ export class TrellisVcsSyncPeer {
         this.remoteNacks.push(info);
         await opts.onRemoteNack?.(nack);
       },
+      onPullComplete: opts.onPullComplete,
       branchPolicy: opts.branchPolicy,
+      maxBatchOps: opts.maxBatchOps,
+      maxBatchBytes: opts.maxBatchBytes,
     });
   }
 
@@ -102,6 +117,22 @@ export class TrellisVcsSyncPeer {
 
   async pullFrom(peerId: string): Promise<TrellisVcsSyncResult> {
     return this.captureSync(peerId, () => this.syncEngine.pullAllFrom(peerId));
+  }
+
+  /**
+   * Sequentially pull all missing ops from a peer, one bounded page per
+   * `want -> ops -> ack` round-trip, waiting until the remote signals
+   * `hasMore: false` (or aborting on terminal rejection/timeout).
+   */
+  async pullPaginated(
+    peerId: string,
+    opts?: PullPaginatedOptions,
+  ): Promise<TrellisVcsSyncResult & { pull: PullCompleteInfo }> {
+    let pull!: PullCompleteInfo;
+    const base = await this.captureSync(peerId, async () => {
+      pull = await this.syncEngine.pullPaginated(peerId, opts);
+    });
+    return { ...base, pull };
   }
 
   async syncWith(peerId: string): Promise<TrellisVcsSyncResult> {
