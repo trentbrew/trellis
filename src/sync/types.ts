@@ -49,6 +49,15 @@ export type SyncMessage =
   | SyncEntityDeltaMessage
   | SyncDeviceRevokedMessage;
 
+/** Shows which approved device is calling. Travels beside the message, as `proof`. */
+export interface WireProof {
+  identity: string;
+  /** Device id, or `root` for the identity's own key. */
+  device: string;
+  /** Over both endpoint ids, by that device's key. */
+  signature: string;
+}
+
 export type SyncMessageHandler = (message: SyncMessage) => void | Promise<void>;
 
 /**

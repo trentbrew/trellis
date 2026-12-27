@@ -15,6 +15,7 @@
 
 import chalk from 'chalk';
 import { Command } from 'commander';
+import { join } from 'node:path';
 import { TrellisVcsEngine } from '../engine.js';
 import { IrohSyncTransport } from '../sync/iroh-transport.js';
 import {
@@ -28,6 +29,7 @@ import {
   openPeerMirror,
   savePeerMirror,
 } from '../sync/peer-mirror.js';
+import { mayRead, wireProof } from '../sync/wire-access.js';
 import { wireSecretKey } from '../sync/wire-key.js';
 import { formatIssueList } from '../format/index.js';
 import { resolveRepoRoot } from './repo-path.js';
@@ -65,15 +67,25 @@ export function registerPeerSyncCommands(program: Command): void {
 
   sync
     .command('serve')
-    .description('Bind an endpoint, print the ticket, and serve ops to peers')
+    .description('Bind an endpoint, print the ticket, and serve ops to your approved devices')
     .option('--timeout <seconds>', 'Serve for this many seconds (0 = until interrupted)', '120')
     .option('--max-ops <count>', 'Max ops per wire page', String(DEFAULT_MAX_BATCH_OPS))
     .option('--max-bytes <bytes>', 'Max byte budget per wire page', String(DEFAULT_MAX_BATCH_BYTES))
     .action(async (opts: { timeout: string; maxOps: string; maxBytes: string }) => {
       const rootPath = resolveRepoRoot();
       const engine = openEngine(rootPath);
+      const trellisDir = join(rootPath, '.trellis');
+      const refused = new Set<string>();
       const transport = await IrohSyncTransport.create({
         secretKey: wireSecretKey(rootPath),
+        admit: (proof, from, to) => {
+          if (mayRead(trellisDir, proof, from, to)) return true;
+          if (!refused.has(from) && refused.size < 100) {
+            refused.add(from);
+            console.log(`refused ${from}: not an approved device`);
+          }
+          return false;
+        },
       });
       new TrellisVcsSyncPeer({
         peerId: transport.localId(),
@@ -115,6 +127,7 @@ export function registerPeerSyncCommands(program: Command): void {
       const transport = await IrohSyncTransport.create({
         secretKey: wireSecretKey(rootPath),
         onlyFrom: peerId,
+        prove: (from, to) => wireProof(join(rootPath, '.trellis'), from, to),
       });
       let applied = 0;
       let rejected = 0;
@@ -143,6 +156,7 @@ export function registerPeerSyncCommands(program: Command): void {
       console.log(`pulling from ${peerId}`);
 
       let exitCode = 0;
+      let notApproved = false;
       try {
         const result = await peer.pullPaginated(peerId, {
           maxOps: maxBatchOps,
@@ -155,6 +169,7 @@ export function registerPeerSyncCommands(program: Command): void {
             (result.pull.remoteTotalOps !== undefined ? `/${result.pull.remoteTotalOps}` : '') +
             (result.pull.abortedReason ? ` (aborted: ${result.pull.abortedReason})` : ''),
         );
+        notApproved = result.pull.abortedReason === 'not-approved';
         // Scripts read the exit code: a pull that left ops behind did not succeed.
         if (result.pull.abortedReason || rejected > 0) exitCode = 1;
         savePeerMirror(rootPath, {
@@ -170,6 +185,9 @@ export function registerPeerSyncCommands(program: Command): void {
       const after = engine.getOpCount();
       console.log(`applied ${applied} rejected ${rejected}`);
       for (const [reason, n] of reasons) console.log(`  ${reason} ${n}`);
+      if (notApproved) {
+        console.log('  that machine has not approved this device; pair it first (trellis pair)');
+      }
       if (reasons.has('unknown-signer')) {
         console.log("  peer's signing key is unknown here; pair the device first (trellis pair)");
       }

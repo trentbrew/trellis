@@ -13,7 +13,9 @@ import type {
   SyncMessage,
   SyncMessageHandler,
   PeerId,
+  WireProof,
 } from './types.js';
+import { PROTOCOL_VERSION } from './types.js';
 
 /** ALPN identifier for the trellis sync protocol. */
 const TRELLIS_SYNC_ALPN = Array.from(
@@ -24,7 +26,7 @@ const TRELLIS_SYNC_ALPN = Array.from(
 // Wire framing: JSON payload
 // ---------------------------------------------------------------------------
 
-function encodeMessage(msg: SyncMessage): number[] {
+function encodeMessage(msg: SyncMessage & { proof?: WireProof }): number[] {
   const json = JSON.stringify(msg);
   return Array.from(new TextEncoder().encode(json));
 }
@@ -52,6 +54,10 @@ export interface IrohSyncTransportOptions {
   disableRelay?: boolean;
   /** Hear only this endpoint. Its id is proven by the QUIC handshake. */
   onlyFrom?: string;
+  /** Proof to send with each message to `to`. */
+  prove?: (from: string, to: string) => WireProof | undefined;
+  /** Decides whether a caller is heard. `from` is proven by the QUIC handshake. */
+  admit?: (proof: unknown, from: string, to: string) => boolean;
 }
 
 export class IrohSyncTransport implements SyncTransport {
@@ -62,7 +68,7 @@ export class IrohSyncTransport implements SyncTransport {
   private acceptLoopRunning = false;
   private pendingMessages: SyncMessage[] = [];
 
-  private constructor(endpoint: Endpoint, private onlyFrom?: string) {
+  private constructor(endpoint: Endpoint, private opts: IrohSyncTransportOptions = {}) {
     this.endpoint = endpoint;
   }
 
@@ -88,7 +94,7 @@ export class IrohSyncTransport implements SyncTransport {
         secretKey: opts?.secretKey,
       });
     }
-    const transport = new IrohSyncTransport(endpoint, opts?.onlyFrom);
+    const transport = new IrohSyncTransport(endpoint, opts);
     transport.startAcceptLoop();
     return transport;
   }
@@ -150,7 +156,8 @@ export class IrohSyncTransport implements SyncTransport {
 
     const conn = await this.endpoint.connect(addr, TRELLIS_SYNC_ALPN);
     const bi = await conn.openBi();
-    const framed = encodeMessage(message);
+    const proof = this.opts.prove?.(this.localId(), addr.id().toString());
+    const framed = encodeMessage(proof ? { ...message, proof } : message);
     await bi.send.writeAll(framed);
     await bi.send.finish();
   }
@@ -224,7 +231,7 @@ export class IrohSyncTransport implements SyncTransport {
     try {
       const remoteId = conn.remoteId().toString();
       const remoteIdStr = remoteId;
-      if (this.onlyFrom && remoteId !== this.onlyFrom) return;
+      if (this.opts.onlyFrom && remoteId !== this.opts.onlyFrom) return;
 
       // Auto-register peer if not already known
       if (!this.peerAddrs.has(remoteIdStr)) {
@@ -246,6 +253,21 @@ export class IrohSyncTransport implements SyncTransport {
 
       const bi = await conn.acceptBi();
       const msg = await decodeMessage(bi.recv);
+      if (msg && this.opts.admit) {
+        const { proof } = msg as { proof?: unknown };
+        // Replies go to `peerId`, so it must be the caller itself.
+        if (msg.peerId !== remoteId || !this.opts.admit(proof, remoteId, this.localId())) {
+          await this.send(remoteId, {
+            version: PROTOCOL_VERSION,
+            type: 'nack',
+            peerId: this.localId(),
+            refs: [],
+            reason: 'unauthorized',
+            details: 'This device is not approved here.',
+          });
+          return;
+        }
+      }
       if (msg) {
         if (this.handler) {
           await this.handler(msg);

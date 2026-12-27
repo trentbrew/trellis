@@ -810,6 +810,10 @@ export class SyncEngine {
     if (this.onNackReceived) {
       await this.onNackReceived(msg);
     }
+    // Refused as a caller, not over particular ops: nothing more will come.
+    if (msg.reason === 'unauthorized' && msg.refs.length === 0) {
+      await this.finishPullSession(msg.peerId, { abortedReason: 'not-approved' });
+    }
   }
 }
 

@@ -8,9 +8,11 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 
 import { TrellisVcsEngine } from '../../src/engine.js';
-import { IrohSyncTransport } from '../../src/sync/iroh-transport.js';
+import { ensurePersonIdentity, pairAccept, pairApprove, pairJoin, pairStart, revokeDevice } from '../../src/identity/index.js';
+import { IrohSyncTransport, type IrohSyncTransportOptions } from '../../src/sync/iroh-transport.js';
 import { findPeerMirror, listPeerMirrors, openPeerMirror, savePeerMirror } from '../../src/sync/peer-mirror.js';
 import { TrellisVcsSyncPeer } from '../../src/sync/vcs-sync-peer.js';
+import { mayRead, wireProof } from '../../src/sync/wire-access.js';
 import { wireSecretKey } from '../../src/sync/wire-key.js';
 
 function scratch(): string {
@@ -28,7 +30,7 @@ async function store(parent: string, name: string) {
   return { root, engine };
 }
 
-async function transport(opts: { onlyFrom?: string } = {}) {
+async function transport(opts: Omit<IrohSyncTransportOptions, 'endpoint'> = {}) {
   const t = await IrohSyncTransport.create({ disableRelay: true, ...opts });
   onTestFinished(() => t.close());
   return t;
@@ -144,4 +146,76 @@ describe('the wire key', () => {
     expect(() => wireSecretKey(dir, home1)).toThrow('damaged');
     expect(existsSync(join(dir, '.trellis'))).toBe(false);
   });
+});
+
+describe('who may read', () => {
+  /** Run as another machine: identity and devices live under HOME. */
+  function machine() {
+    const home = scratch();
+    const dir = join(home, 'repo', '.trellis');
+    mkdirSync(dir, { recursive: true });
+    const as = <T>(fn: () => T): T => {
+      const before = process.env.HOME;
+      process.env.HOME = home;
+      try { return fn(); } finally { process.env.HOME = before; }
+    };
+    return { dir, as };
+  }
+
+  function approved() {
+    const [owner, laptop] = [machine(), machine()];
+    const start = owner.as(() => { ensurePersonIdentity(); return pairStart(owner.dir); });
+    const joined = laptop.as(() => pairJoin(laptop.dir, start.payload, { deviceLabel: 'laptop' }));
+    const early = laptop.as(() => wireProof(laptop.dir, 'L', 'O'));
+    expect(owner.as(() => mayRead(owner.dir, early, 'L', 'O'))).toBe(false); // asked, not approved yet
+    const auth = owner.as(() => pairApprove(owner.dir, joined.payload, { yes: true }));
+    laptop.as(() => pairAccept(laptop.dir, auth.payload));
+    return { owner, laptop };
+  }
+
+  test('an approved device and the owner may, until revoked', () => {
+    const { owner, laptop } = approved();
+    const proof = laptop.as(() => wireProof(laptop.dir, 'L', 'O'));
+    expect(owner.as(() => mayRead(owner.dir, proof, 'L', 'O'))).toBe(true);
+    const back = owner.as(() => wireProof(owner.dir, 'O', 'L'));
+    expect(laptop.as(() => mayRead(laptop.dir, back, 'O', 'L'))).toBe(true);
+    expect(owner.as(() => revokeDevice(owner.dir, proof!.device))).toBe(true);
+    expect(owner.as(() => mayRead(owner.dir, proof, 'L', 'O'))).toBe(false);
+  });
+
+  test('a copied, foreign, broken or missing proof does not work', () => {
+    const { owner, laptop } = approved();
+    const proof = laptop.as(() => wireProof(laptop.dir, 'L', 'O'))!;
+    const stranger = machine();
+    const theirs = stranger.as(() => { ensurePersonIdentity(); return wireProof(stranger.dir, 'S', 'O')!; });
+    const no = (p: unknown, from = 'L', to = 'O') => expect(owner.as(() => mayRead(owner.dir, p, from, to))).toBe(false);
+    no(proof, 'S'); // from another endpoint
+    no(proof, 'L', 'X'); // meant for another machine
+    no(theirs, 'S');
+    no({ ...theirs, identity: proof.identity }, 'S');
+    no({ ...theirs, identity: proof.identity, device: proof.device }, 'S');
+    no({ ...proof, device: 'root' });
+    for (const bad of [undefined, null, 'x', {}, { ...proof, signature: '%%' }, { ...proof, device: 1 }]) no(bad);
+    const nobody = machine();
+    expect(nobody.as(() => wireProof(nobody.dir, 'N', 'O'))).toBeUndefined();
+    expect(nobody.as(() => mayRead(nobody.dir, proof, 'L', 'O'))).toBe(false);
+  });
+
+  test('a refused caller gets no ops and stops at once', async () => {
+    const dir = scratch();
+    const [a, b] = [await store(dir, 'a'), await store(dir, 'b')];
+    const ta = await transport({ admit: (proof) => (proof as { signature?: string })?.signature === 'good' });
+    new TrellisVcsSyncPeer({ peerId: ta.localId(), engine: a.engine, transport: ta, readOnly: true });
+    const pull = async (signature: string, peerId?: string) => {
+      const tb = await transport({ onlyFrom: ta.localId(), prove: () => ({ identity: 'i', device: 'd', signature }) });
+      await tb.connectToPeer(ta.ticket(), ta.localId());
+      const { engine } = openPeerMirror(b.root, ta.localId());
+      const peer = new TrellisVcsSyncPeer({ peerId: peerId ?? tb.localId(), engine, transport: tb });
+      return (await peer.pullPaginated(ta.localId(), { timeoutMs: 5000 })).pull;
+    };
+    expect(await pull('bad')).toMatchObject({ abortedReason: 'not-approved', opsReceived: 0 });
+    // An approved caller cannot have the reply sent to someone else.
+    expect(await pull('good', 'f'.repeat(64))).toMatchObject({ abortedReason: 'not-approved', opsReceived: 0 });
+    expect((await pull('good')).opsReceived).toBe(a.engine.getOpCount());
+  }, 30_000);
 });

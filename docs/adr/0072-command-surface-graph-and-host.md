@@ -58,6 +58,7 @@ Merge safety is a property of the graph, so it cannot depend on the host tool be
 - `sync serve --stdio` and `sync pull --stdio` speak the same protocol over standard input and output. The host tool connects them to a paired machine. This uses the existing `SyncTransport` interface, so the host needs no second engine.
 - A pull from another person or machine lands in a read-only mirror ([0060](./0060-iroh-peer-transport.md) decision 5). Merging it is a separate command.
   - *Accepted 2026-12-27.* `trellis wire pull` does this now: one copy per endpoint in `.trellis/mirrors/`, listed with `trellis wire copies`. Each store counts its own issue numbers and the number is the entity id, so applying a pull directly merged two unrelated issues into one without an error. Merging needs permanent issue ids first.
+  - *Built 2026-12-27:* `trellis wire serve` answers only this identity and the devices approved under it with `trellis pair` (§4). The caller signs both endpoint ids with its device key; the key is looked up on every message, so revoking a device cuts it off at once. A machine knows only the approvals made on it or for it, so two devices approved elsewhere cannot yet read from each other.
 - Unsigned ops from another machine stay in the mirror, marked unattributed. Merging them takes an explicit flag.
 
 ### 4. Trellis owns who is trusted; the host owns the ceremony
