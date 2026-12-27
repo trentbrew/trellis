@@ -25,7 +25,7 @@ import {
   resolvePeer,
   type PeerRecord,
 } from "../vcs/peer-resolver.js";
-import { ensurePersonIdentity } from "../identity/identity.js";
+import { ensurePersonIdentity, publicKeyFromDid } from "../identity/identity.js";
 import { PROVENANCE } from "../core/persist/canonical-op.js";
 
 const PROJECT_KINDS = [
@@ -53,8 +53,8 @@ function registerPeerCommands(program: Command): void {
 		.description("Register known people (identities) and their sprites");
 
 	peer
-		.command("add <name> <url>")
-		.description("Register a person's sprite (URLs live here, never in the CLI surface)")
+		.command("add <name> [url]")
+		.description("Register a person: a sprite URL, or --did alone to verify what that identity signed")
 		.option(
 			"--did <did>",
 			"did:key identity (default: derive a fresh one for the person)",
@@ -63,23 +63,33 @@ function registerPeerCommands(program: Command): void {
 			"--public-key <key>",
 			"Ed25519 public key (base64) for attestation verification",
 		)
-		.action((name: string, url: string, opts) => {
+		.action((name: string, url: string | undefined, opts) => {
+			if (!url && !opts.did) {
+				console.error(chalk.red("Give a sprite URL, a --did, or both."));
+				process.exit(1);
+			}
+			// A did:key holds its own public key, so the two cannot disagree.
+			const didKey = opts.did ? publicKeyFromDid(opts.did) : null;
+			if (opts.did && !didKey && !url) {
+				console.error(chalk.red(`Not an Ed25519 did:key: ${opts.did}`));
+				process.exit(1);
+			}
 			const existing = resolvePeer(name);
 			const record: PeerRecord = {
 				did: opts.did ?? existing?.did ?? `did:key:unverified-${name}`,
 				entityId: opts.did
 					? `identity:${opts.did}`
 					: existing?.entityId ?? `identity:unverified-${name}`,
-				publicKey: opts.publicKey ?? existing?.publicKey ?? "",
+				publicKey: didKey ?? opts.publicKey ?? existing?.publicKey ?? "",
 				spriteUrls: [
 					...(existing?.spriteUrls ?? []).filter((u) => u !== url),
-					url,
+					...(url ? [url] : []),
 				],
 				displayName: name,
 			};
 			addPeer(name, record);
 			console.log(chalk.green(`✓ Registered peer ${chalk.bold(name)}`));
-			console.log(`  ${chalk.dim("Sprite:")}  ${url}`);
+			if (url) console.log(`  ${chalk.dim("Sprite:")}  ${url}`);
 			console.log(`  ${chalk.dim("DID:")}    ${record.did}`);
 			if (!record.publicKey) {
 				console.log(

@@ -224,6 +224,11 @@ function challengesDir(trellisDir: string): string {
   return join(devicesDir(trellisDir), 'challenges');
 }
 
+/** A joining machine's new key, until the approval arrives. */
+function pendingDevicePath(trellisDir: string): string {
+  return join(devicesDir(trellisDir), 'pending-device.json');
+}
+
 function ensureDevicesDir(trellisDir: string): void {
   ensureSecretDir(devicesDir(trellisDir));
   ensureSecretDir(challengesDir(trellisDir));
@@ -602,6 +607,12 @@ export function pairStart(
       'No identity — onboard first (`trellis init` first-run) or run `trellis identity init` (person scope default)',
     );
   }
+  const device = loadLocalDevice(trellisDir);
+  if (device && device.identityEntityId !== identity.entityId) {
+    throw new Error(
+      `This machine is a device of ${device.did}, so it cannot approve others. Approve them on the machine that holds that identity.`,
+    );
+  }
   ensureRegistryFromIdentity(trellisDir, identity);
 
   const ttl = opts?.ttlSeconds ?? PAIR_TTL_SECONDS;
@@ -645,6 +656,19 @@ export function pairJoin(
   assertChallengeValid(challenge);
   assertDeviceKind(opts?.kind);
 
+  // Accepting replaces the registry, which would forget devices approved here.
+  const registry = loadRegistry(trellisDir);
+  if (
+    registry &&
+    registry.identityEntityId !== challenge.identityEntityId &&
+    resolveRepoIdentity(trellisDir)?.entityId === registry.identityEntityId &&
+    registry.devices.some((d) => !d.revokedAt)
+  ) {
+    throw new Error(
+      'This machine has approved devices of its own. Revoke them before joining another identity.',
+    );
+  }
+
   // Device key — never touch identity.json
   const deviceIdentity = createIdentity({
     displayName: opts?.deviceLabel ?? 'paired-device',
@@ -661,11 +685,12 @@ export function pairJoin(
     transport: opts?.transport,
     createdAt: new Date().toISOString(),
   };
-  // Persist pending local key before approve (B holds key; auth comes later)
-  saveLocalDevice(trellisDir, local);
+  // Kept apart until `pairAccept`: this machine goes on signing as before if the
+  // other side says no.
+  ensureDevicesDir(trellisDir);
+  writeSecretFile(pendingDevicePath(trellisDir), JSON.stringify(local, null, 2));
 
   // Also stash challenge root key for accept verification
-  ensureDevicesDir(trellisDir);
   writeFileSync(
     join(devicesDir(trellisDir), 'pending-challenge.json'),
     JSON.stringify(challenge, null, 2),
@@ -797,7 +822,8 @@ export function pairAccept(
     ) as PairChallenge;
     rootPublicKey = pending.rootPublicKey;
   }
-  const local = loadLocalDevice(trellisDir);
+  const pendingDevice = pendingDevicePath(trellisDir);
+  const local = readJson<LocalDeviceKey>(pendingDevice) ?? loadLocalDevice(trellisDir);
   if (!local) {
     throw new Error('No local device key — run pair join first');
   }
@@ -850,6 +876,7 @@ export function pairAccept(
   saveRegistry(trellisDir, registry);
 
   if (existsSync(pendingPath)) unlinkSync(pendingPath);
+  if (existsSync(pendingDevice)) unlinkSync(pendingDevice);
 
   return { local, authorization };
 }

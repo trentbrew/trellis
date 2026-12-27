@@ -295,6 +295,21 @@ function createPrivateKeyFromDer(der: Buffer): KeyObject {
 /**
  * Base58btc encoding (Bitcoin alphabet).
  */
+/** The base64 SPKI public key inside an Ed25519 did:key, or null if it is not one. */
+export function publicKeyFromDid(did: string): string | null {
+  const text = /^did:key:z([1-9A-HJ-NP-Za-km-z]{40,60})$/.exec(did)?.[1];
+  if (!text) return null;
+  const alphabet = '123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz';
+  let num = 0n;
+  for (const char of text) num = num * 58n + BigInt(alphabet.indexOf(char));
+  const hex = num.toString(16);
+  const bytes = Buffer.from(hex.length % 2 ? `0${hex}` : hex, 'hex');
+  if (bytes.length !== 34 || bytes[0] !== 0xed || bytes[1] !== 0x01) return null;
+  // The fixed DER header of an Ed25519 SubjectPublicKeyInfo.
+  const header = Buffer.from('302a300506032b6570032100', 'hex');
+  return Buffer.concat([header, bytes.subarray(2)]).toString('base64');
+}
+
 function base58btcEncode(buf: Buffer | Uint8Array): string {
   const ALPHABET = '123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz';
 

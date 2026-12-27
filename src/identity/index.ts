@@ -6,6 +6,7 @@ export {
   createIdentity,
   signMessage,
   verifySignature,
+  publicKeyFromDid,
   saveIdentity,
   loadIdentity,
   hasIdentity,
