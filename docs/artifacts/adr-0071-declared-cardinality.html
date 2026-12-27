@@ -1,0 +1,208 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Declared cardinality (ADR 0071)</title>
+<meta name="doc-source" content="../adr/0071-local-causality-and-merge-semantics.md@06d441744dc4a2bd67ebe124c744d1bd708235bc">
+<style>
+:root{
+  --bg:#f7f6f3; --panel:#fff; --ink:#1c1b19; --muted:#68655e; --line:rgba(0,0,0,.12);
+  --accent:#b4532f; --good:#2f7d46; --warn:#8a6d0b;
+  --mono:ui-monospace,"JetBrains Mono",monospace; --sans:system-ui,sans-serif;
+}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){
+  color-scheme:dark; --bg:#111110; --panel:#1a1918; --ink:#d2d2d2; --muted:#a5a29b; --line:rgba(255,255,255,.12);
+  --accent:#d97757; --good:#6ac279; --warn:#c9a733;
+}}
+:root[data-theme="dark"]{
+  color-scheme:dark; --bg:#111110; --panel:#1a1918; --ink:#d2d2d2; --muted:#a5a29b; --line:rgba(255,255,255,.12);
+  --accent:#d97757; --good:#6ac279; --warn:#c9a733;
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.55 var(--sans)}
+main{max-width:960px;margin:0 auto;padding:28px 16px 64px;display:flex;flex-direction:column;gap:40px}
+section{display:flex;flex-direction:column;gap:12px;min-width:0}
+h1,h2{font-family:var(--mono);margin:0;text-wrap:balance} h1{font-size:25px} h2{font-size:18px}
+p{margin:0;max-width:68ch} .muted{color:var(--muted)}
+button{font:inherit;color:inherit;background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:6px 11px;cursor:pointer}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:14px;display:flex;flex-direction:column;gap:10px;min-width:0}
+.cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:14px}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+#log{margin:0;padding:0;list-style:none;font:12px/1.5 var(--mono);color:var(--muted);max-height:180px;overflow:auto}
+select{font:inherit;color:inherit;background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:6px 8px;max-width:100%}
+.read{font:700 24px var(--mono)} .read.bad{color:var(--accent)} .read.ok{color:var(--good)}
+.chips{display:flex;flex-wrap:wrap;gap:6px;min-height:30px} .chip{font:12px var(--mono);border:1px solid var(--line);border-radius:6px;padding:3px 7px}
+.tag{font:700 11px var(--mono);color:var(--good)} .tag.proposed{color:var(--warn)}
+.scroll{overflow-x:auto}
+table{border-collapse:collapse;width:100%;min-width:480px}
+th,td{text-align:left;padding:7px 9px;border-bottom:1px solid var(--line);vertical-align:top}
+fieldset{border:1px solid var(--line);border-radius:10px;margin:0 0 10px;padding:10px 14px;display:flex;flex-wrap:wrap;gap:14px;min-width:0}
+textarea{width:100%;background:var(--panel);color:var(--ink);border:1px solid var(--line);border-radius:10px;padding:10px;font:12.5px/1.5 var(--mono)}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<main>
+<section>
+  <h1>One table decides which attributes hold a single value</h1>
+  <p class="muted">Proposed 2026-12-27, not built. Write some values and watch what each version of Trellis keeps and shows. Sample data.</p>
+</section>
+
+<section>
+  <h2>Try it</h2>
+  <div class="row">
+    <label for="case">Attribute</label>
+    <select id="case"></select>
+    <span id="buttons" class="row"></span>
+    <button id="reset">Reset</button>
+  </div>
+  <p id="asked" class="muted"></p>
+  <div class="cols">
+    <div class="panel"><b>Nothing declared</b><span class="muted">How each attribute behaves unless its code clears the old value</span><span id="r-now" class="read"></span><span class="muted">Values held</span><div id="h-now" class="chips"></div></div>
+    <div class="panel"><b>With the table</b><span class="muted" id="decl"></span><span id="r-new" class="read"></span><span class="muted">Values held</span><div id="h-new" class="chips"></div></div>
+  </div>
+  <div class="panel"><b>Why it did that</b><ol id="log" aria-live="polite"></ol></div>
+</section>
+
+<section>
+  <h2>Measured on the turtleos journal</h2>
+  <div class="scroll"><table>
+    <thead><tr><th></th><th>Today (version 6)</th><th>Declared (prototype)</th></tr></thead>
+    <tbody>
+      <tr><td>Current readings that change</td><td></td><td><b>0</b></td></tr>
+      <tr><td>Facts held</td><td>57,106</td><td>43,767</td></tr>
+      <tr><td>Full replay</td><td>about 85 ms</td><td>about 185 ms</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section>
+  <h2>The rule</h2>
+  <div class="scroll"><table>
+    <thead><tr><th>Part</th><th>What it does</th></tr></thead>
+    <tbody>
+      <tr><td>Table</td><td>Every attribute a kernel op writes is declared <code>one</code> or <code>many</code>.</td></tr>
+      <tr><td>One place</td><td>The end of <code>decompose</code> adds the clear, so no case has to remember it.</td></tr>
+      <tr><td>Name, not state</td><td>The rule looks at op kind and attribute name, so arrival order can't change it.</td></tr>
+      <tr><td>Fails early</td><td>A kernel attribute missing from the table doesn't compile.</td></tr>
+      <tr><td>Your own data</td><td>Generic store writes keep today's behaviour until a workspace can declare its own.</td></tr>
+      <tr><td>Not covered</td><td>Links, facts written without an op, and which of two concurrent writes wins.</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section>
+  <h2>Decided and proposed</h2>
+  <div class="cols">
+    <div class="panel"><span class="tag">YOURS</span><p>Draft this as an addition to ADR 0071, and review it before any code.</p></div>
+    <div class="panel"><span class="tag proposed">PROPOSED</span><p>Everything else here. ADR 0071 itself is still Proposed.</p></div>
+  </div>
+</section>
+
+<section>
+  <h2>Your call</h2>
+  <p class="muted">Pick, add notes, copy, and paste back.</p>
+  <div id="questions"></div>
+  <label for="notes">Notes</label>
+  <textarea id="notes" rows="3"></textarea>
+  <div class="row"><button id="copy">Copy my answers</button><span id="copied" class="muted"></span></div>
+  <textarea id="out" rows="7" readonly aria-label="Your answers as text"></textarea>
+</section>
+</main>
+
+<script id="logic">
+var CASES = [
+  { id: "title", label: "Issue title", op: "kernel", card: "one", values: ["first", "second"] },
+  { id: "size", label: "File size", op: "kernel", card: "one", values: ["350", "492"] },
+  { id: "tags", label: "tags, on your own entity", op: "generic", card: null, values: ["red", "blue"] }
+];
+// Today's store: adding a value it already holds does nothing, not even a move.
+function writeToday(held, v) {
+  return held.indexOf(v) >= 0 ? { held: held, why: "already held " + v + ", so the write was ignored" }
+                              : { held: held.concat(v), why: "added " + v + " beside what was there" };
+}
+function writeDeclared(held, v, c) {
+  if (c.op === "generic") { var r = writeToday(held, v); return { held: r.held, why: "generic write, left alone: " + r.why }; }
+  if (c.card === "one") return { held: [v], why: "declared one, so " + v + " replaced everything" };
+  return writeToday(held, v);
+}
+// Readers take the value added last.
+function read(held) { return held.length ? held[held.length - 1] : "(empty)"; }
+</script>
+<script>
+(function () {
+  var QUESTIONS = [
+    ["generic", "Leave generic store writes as they are for now?", ["Yes", "No, apply the table to them too"], 0],
+    ["labels", "How should labels be declared?", ["one, as stored today", "Split into separate values"], 0],
+    ["release", "When should it ship?", ["With the pending release", "In the release after"], 0]
+  ];
+  var $ = function (s) { return document.querySelector(s); };
+  var KEY = "doc-answers:" + document.title, saved = {};
+  try { saved = JSON.parse(localStorage.getItem(KEY) || "{}") || {}; } catch (e) {}
+
+  var c, now, next, asked;
+  function chips(el, held) { el.replaceChildren(); held.forEach(function (v) { var s = document.createElement("span"); s.className = "chip"; s.textContent = v; el.append(s); }); }
+  function draw() {
+    [["now", now], ["new", next]].forEach(function (x) {
+      var el = $("#r-" + x[0]), v = read(x[1]);
+      el.textContent = c.op === "generic" ? x[1].join(", ") : v;
+      el.className = "read " + (c.op === "generic" ? "" : v === asked ? "ok" : "bad");
+      chips($("#h-" + x[0]), x[1]);
+    });
+    $("#asked").textContent = "Last written: " + asked + (c.op === "generic" ? ". Both values are meant to stay." : "");
+    $("#decl").textContent = c.op === "generic" ? "Not declared: a generic store write" : "Declared: " + c.card;
+  }
+  function write(v) {
+    var a = writeToday(now, v), b = writeDeclared(next, v, c), li = document.createElement("li");
+    now = a.held; next = b.held; asked = v;
+    li.textContent = "Write " + v + ". Undeclared: " + a.why + ". Table: " + b.why + ".";
+    $("#log").prepend(li); draw();
+  }
+  function open(id) {
+    c = CASES.filter(function (x) { return x.id === id; })[0]; now = []; next = []; $("#log").replaceChildren(); $("#buttons").replaceChildren();
+    c.values.forEach(function (v) { var b = document.createElement("button"); b.textContent = "Write " + v; b.dataset.write = v; b.onclick = function () { write(v); }; $("#buttons").append(b); });
+    c.values.forEach(write);
+    if (c.op === "kernel") write(c.values[0]);
+  }
+  CASES.forEach(function (x) { var o = document.createElement("option"); o.value = x.id; o.textContent = x.label; $("#case").append(o); });
+  $("#case").onchange = function () { open($("#case").value); };
+  $("#reset").onclick = function () { open(c.id); };
+  open("title");
+
+  function picked(id) { return document.querySelector('input[name="' + id + '"]:checked'); }
+  function answers() {
+    var lines = [document.title + ", answers:"];
+    QUESTIONS.forEach(function (q, i) { var c = picked(q[0]); lines.push((i + 1) + ". " + q[1] + " " + (c ? c.value : "(not answered)")); });
+    if ($("#notes").value.trim()) lines.push("Notes: " + $("#notes").value.trim());
+    return lines.join("\n");
+  }
+  function keep() {
+    var data = { notes: $("#notes").value };
+    QUESTIONS.forEach(function (q) { var c = picked(q[0]); if (c) data[q[0]] = c.value; });
+    try { localStorage.setItem(KEY, JSON.stringify(data)); } catch (e) {}
+    $("#out").value = answers(); $("#copied").textContent = "";
+  }
+  QUESTIONS.forEach(function (q, i) {
+    var f = document.createElement("fieldset"), legend = document.createElement("legend");
+    legend.textContent = (i + 1) + ". " + q[1]; f.appendChild(legend);
+    q[2].forEach(function (choice, n) {
+      var label = document.createElement("label"), input = document.createElement("input");
+      input.type = "radio"; input.name = q[0]; input.id = q[0] + "-" + n; input.value = choice; input.checked = saved[q[0]] === choice; input.onchange = keep;
+      label.append(input, " " + choice + (n === q[3] ? " (recommended)" : "")); f.appendChild(label);
+    });
+    $("#questions").appendChild(f);
+  });
+  $("#notes").value = saved.notes || "";
+  $("#notes").oninput = keep;
+  $("#copy").onclick = function () {
+    var text = answers(); $("#out").value = text;
+    var blocked = function () { $("#out").select(); $("#copied").textContent = "Copy was blocked. Press Ctrl+C."; };
+    try { navigator.clipboard.writeText(text).then(function () { $("#copied").textContent = "Copied."; }, blocked); } catch (e) { blocked(); }
+  };
+  $("#out").value = answers();
+})();
+</script>
+</body>
+</html>
