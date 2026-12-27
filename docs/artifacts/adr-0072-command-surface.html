@@ -53,7 +53,7 @@ button[aria-pressed=true]{border-color:var(--accent);color:var(--accent)}
 <main>
 <section>
   <h1>Trellis owns the graph; the host owns the network</h1>
-  <p class="muted">ADR 0072, Proposed, 2026-12-27. Correct any command's place below, then copy your answers at the end.</p>
+  <p class="muted">ADR 0072, Proposed, 2026-12-27; the read-only copy rule is accepted and built. Correct any command's place below, then copy your answers at the end.</p>
 </section>
 <section>
   <h2>Every command, sorted</h2>
@@ -80,7 +80,7 @@ button[aria-pressed=true]{border-color:var(--accent);color:var(--accent)}
 <section>
   <h2>Decided and proposed</h2>
   <div class="cols">
-    <div class="panel"><span class="tag">YOURS</span><p>Trellis shrinks to the graph and harness layers. <code>turtle</code> handles OS-level commands. Sync rules stay in Trellis while <code>turtle</code> takes the networking.</p></div>
+    <div class="panel"><span class="tag">YOURS</span><p>Trellis shrinks to the graph and harness layers. <code>turtle</code> handles OS-level commands. Sync rules stay in Trellis while <code>turtle</code> takes the networking. A pull from another machine lands in a read-only copy (built as <code>trellis wire pull</code>).</p></div>
     <div class="panel"><span class="tag proposed">PROPOSED</span><p>The test, each command's place, <code>sync --stdio</code>, <code>identity device</code>, renaming <code>peer</code> to <code>person</code>, and the order of work.</p></div>
   </div>
 </section>
