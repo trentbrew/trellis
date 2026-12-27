@@ -17,11 +17,11 @@ The first concrete demand comes from the sandbox desk. Disposable Omarchy guests
 
 2. **Pairwise pull ships first.** One peer initiates, pulls, integrates, and returns; daemon/room topologies come later. This matches the actual demand (a verification/cross-reference pull) and avoids coupling the transport to a long-lived host model before the pairwise path is proven.
 
-3. **Stable endpoint identity.** A caller that wants a durable endpoint id MUST pass a deterministic `secretKey` (derived from the machine/device identity) to `IrohSyncTransport.create()`. The default mints a fresh key per run, which makes every previously shared ticket stale on the next boot; sandbox callers must pass the key.
+3. **Stable endpoint identity.** A caller that wants a durable endpoint id MUST pass a deterministic `secretKey` (derived from the machine/device identity) to `IrohSyncTransport.create()`. The default mints a fresh key per run, which makes every previously shared ticket stale on the next boot; sandbox callers must pass the key. *Amended 2026-12-27:* `trellis wire` uses a random key kept per store in `~/.trellis/wire-keys/`. The derived one could be computed by anyone who knew the path or DID, and machines with the same path shared an endpoint id. Tickets made before this no longer work.
 
 4. **Rendezvous is deferred and named.** v0 discovery is manual ticket exchange, brokered host-side in the sandbox prototype. A rendezvous (Iroh discovery/DISCO, or the identity-addressed-clone path in ADR 0032) is the explicit next step. Manual ticket-passing is a stopgap and MUST NOT harden into the architecture.
 
-5. **Integration is policy-gated.** Ops pulled from a peer pass through the existing `SyncEngine` gates (quarantine, `destructive-op`, `bulk-delete`, rate-limit) before they enter a local graph. The default posture for a cross-sandbox pull is a **read-only mirror**: integrate and verify; no automatic merge or promote.
+5. **Integration is policy-gated.** Ops pulled from a peer pass through the existing `SyncEngine` gates (quarantine, `destructive-op`, `bulk-delete`, rate-limit) before they enter a local graph. The default posture for a cross-sandbox pull is a **read-only mirror**: integrate and verify; no automatic merge or promote. *Built 2026-12-27:* `wire pull` writes to a copy in `.trellis/mirrors/`, and `wire serve` refuses incoming ops.
 
 6. **Verification is by content and signature.** A pulled op is validated by its hash and by the signing device key resolved under the person identity (ADR 0021 / 0022 / 0036). "Verify" is a query over already-pulled ops; not a new subsystem.
 

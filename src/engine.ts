@@ -190,6 +190,8 @@ interface PersistedConfig {
   project?: TrellisVcsConfig['project'];
   agentId: string;
   createdAt: string;
+  /** Set on a peer's read-only copy: the endpoint id it came from. */
+  mirrorOf?: string;
 }
 
 // ---------------------------------------------------------------------------
@@ -3525,6 +3527,10 @@ for (const event of scanEvents) {
   }
 
   private async applyOp(op: VcsOp, opts?: ApplyOpOptions): Promise<void> {
+    // Ops of the peer's own arrive through `integrateOps`, never through here.
+    if (this.readPersistedConfig()?.mirrorOf) {
+      throw new Error("This is a read-only copy of another machine's store.");
+    }
     const inLane = Boolean(this.activeLaneId);
     const forceIntegration =
       Boolean(opts?.allowIntegrationWrite) ||

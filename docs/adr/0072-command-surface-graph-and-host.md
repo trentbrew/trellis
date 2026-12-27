@@ -8,7 +8,7 @@ status: proposed
 
 # ADR 0072: Trellis owns the graph and the repo harness; the host owns the network
 
-**Status:** Proposed
+**Status:** Proposed, except the mirror rule in §3 (a pull lands in a read-only copy), accepted and built 2026-12-27
 **Date:** 2026-12-27
 **View:** [interactive version](../artifacts/adr-0072-command-surface.html)
 **Depends on:** [0068](./0068-substrate-schema-boundary.md) (the substrate test), [0071](./0071-local-causality-and-merge-semantics.md) (merge semantics), [0020](./0020-qr-device-pairing.md) (device pairing)
@@ -57,6 +57,7 @@ Merge safety is a property of the graph, so it cannot depend on the host tool be
 - An address is a path, an `https:` URL or an Iroh ticket, so Trellis syncs on its own.
 - `sync serve --stdio` and `sync pull --stdio` speak the same protocol over standard input and output. The host tool connects them to a paired machine. This uses the existing `SyncTransport` interface, so the host needs no second engine.
 - A pull from another person or machine lands in a read-only mirror ([0060](./0060-iroh-peer-transport.md) decision 5). Merging it is a separate command.
+  - *Accepted 2026-12-27.* `trellis wire pull` does this now: one copy per endpoint in `.trellis/mirrors/`, listed with `trellis wire copies`. Each store counts its own issue numbers and the number is the entity id, so applying a pull directly merged two unrelated issues into one without an error. Merging needs permanent issue ids first.
 - Unsigned ops from another machine stay in the mirror, marked unattributed. Merging them takes an explicit flag.
 
 ### 4. Trellis owns who is trusted; the host owns the ceremony

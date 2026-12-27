@@ -1,20 +1,20 @@
 /**
  * Peer sync CLI — pairwise Iroh sync (ADR 0060).
  *
- *   trellis sync ticket            print this repo's stable endpoint id + ticket
- *   trellis sync serve [--timeout]  bind an endpoint, print the ticket, serve ops
- *   trellis sync pull --ticket <t>  connect to a peer and pull its ops
+ *   trellis wire ticket            print this repo's stable endpoint id + ticket
+ *   trellis wire serve [--timeout]  bind an endpoint, print the ticket, serve ops
+ *   trellis wire pull --ticket <t>  bring this machine's copy of a peer up to date
+ *   trellis wire copies [name]      list the copies, or one copy's issues
  *
  * Pairwise pull is the first shape (ADR 0060 §2): one peer pulls, the other
  * serves. Discovery is manual ticket exchange (§4); a rendezvous is deferred.
- * Endpoint identity is derived from the repo's identity so tickets survive
- * boots (§3). Integration runs through the engine + SyncEngine gates (§5).
+ * The endpoint key is kept per store so tickets survive boots (§3). Pulled ops
+ * pass the engine + SyncEngine gates into a read-only copy of that machine's
+ * store, never into this one (§5, ADR 0072 §3).
  */
 
+import chalk from 'chalk';
 import { Command } from 'commander';
-import { createHash } from 'node:crypto';
-import { readFileSync, existsSync } from 'node:fs';
-import { join } from 'node:path';
 import { TrellisVcsEngine } from '../engine.js';
 import { IrohSyncTransport } from '../sync/iroh-transport.js';
 import {
@@ -22,25 +22,15 @@ import {
   DEFAULT_MAX_BATCH_OPS,
 } from '../sync/sync-engine.js';
 import { TrellisVcsSyncPeer } from '../sync/vcs-sync-peer.js';
+import {
+  findPeerMirror,
+  listPeerMirrors,
+  openPeerMirror,
+  savePeerMirror,
+} from '../sync/peer-mirror.js';
+import { wireSecretKey } from '../sync/wire-key.js';
+import { formatIssueList } from '../format/index.js';
 import { resolveRepoRoot } from './repo-path.js';
-
-/**
- * Stable 32-byte Iroh secret key for this repo. Derived from the repo identity
- * when present (survives clones/renames), else the resolved root path.
- */
-function deriveSecretKey(rootPath: string): number[] {
-  let seed = `trellis-iroh-sync/v1:${rootPath}`;
-  const idPath = join(rootPath, '.trellis', 'identity.json');
-  if (existsSync(idPath)) {
-    try {
-      const id = JSON.parse(readFileSync(idPath, 'utf-8')) as { did?: string };
-      if (id?.did) seed = `trellis-iroh-sync/v1:${id.did}`;
-    } catch {
-      /* fall back to rootPath */
-    }
-  }
-  return [...createHash('sha256').update(seed).digest()];
-}
 
 /** Open the repo's engine with ops loaded (the constructor does not load — ADR 0060). */
 function openEngine(rootPath: string): TrellisVcsEngine {
@@ -66,7 +56,7 @@ export function registerPeerSyncCommands(program: Command): void {
     .action(async () => {
       const rootPath = resolveRepoRoot();
       const transport = await IrohSyncTransport.create({
-        secretKey: deriveSecretKey(rootPath),
+        secretKey: wireSecretKey(rootPath),
       });
       console.log(`endpoint ${transport.localId()}`);
       console.log(`ticket   ${transport.ticket()}`);
@@ -83,7 +73,7 @@ export function registerPeerSyncCommands(program: Command): void {
       const rootPath = resolveRepoRoot();
       const engine = openEngine(rootPath);
       const transport = await IrohSyncTransport.create({
-        secretKey: deriveSecretKey(rootPath),
+        secretKey: wireSecretKey(rootPath),
       });
       new TrellisVcsSyncPeer({
         peerId: transport.localId(),
@@ -91,9 +81,7 @@ export function registerPeerSyncCommands(program: Command): void {
         transport,
         maxBatchOps: Number(opts.maxOps),
         maxBatchBytes: Number(opts.maxBytes),
-        onIntegrate: (r) => {
-          console.log(`integrated applied=${r.applied} rejected=${countRejected(r)}`);
-        },
+        readOnly: true,
       });
 
       console.log(`endpoint ${transport.localId()}`);
@@ -112,19 +100,21 @@ export function registerPeerSyncCommands(program: Command): void {
 
   sync
     .command('pull')
-    .description("Connect to a peer ticket and pull its ops into this repo")
-    .requiredOption('--ticket <ticket>', 'Peer ticket (from `trellis sync ticket` / `serve`)')
-    .option('--peer-id <id>', 'Peer endpoint id (defaults to endpoint id inside --ticket)')
+    .description("Connect to a peer ticket and update the read-only copy of its store")
+    .requiredOption('--ticket <ticket>', 'Peer ticket (from `trellis wire ticket` / `serve`)')
+    .option('--name <name>', 'What to call that machine here')
     .option('--timeout <seconds>', 'Max seconds to wait for paginated convergence', '60')
     .option('--max-ops <count>', 'Max ops per wire page', String(DEFAULT_MAX_BATCH_OPS))
     .option('--max-bytes <bytes>', 'Max byte budget per wire page', String(DEFAULT_MAX_BATCH_BYTES))
-    .action(async (opts: { ticket: string; peerId?: string; timeout: string; maxOps: string; maxBytes: string }) => {
+    .action(async (opts: { ticket: string; name?: string; timeout: string; maxOps: string; maxBytes: string }) => {
       const rootPath = resolveRepoRoot();
-      const engine = openEngine(rootPath);
+      const peerId = IrohSyncTransport.endpointIdFromTicket(opts.ticket);
+      const { engine, record } = openPeerMirror(rootPath, peerId, opts.name);
       const before = engine.getOpCount();
 
       const transport = await IrohSyncTransport.create({
-        secretKey: deriveSecretKey(rootPath),
+        secretKey: wireSecretKey(rootPath),
+        onlyFrom: peerId,
       });
       let applied = 0;
       let rejected = 0;
@@ -148,7 +138,6 @@ export function registerPeerSyncCommands(program: Command): void {
         },
       });
 
-      const peerId = opts.peerId ?? IrohSyncTransport.endpointIdFromTicket(opts.ticket);
       await transport.connectToPeer(opts.ticket, peerId, peerId);
       console.log(`endpoint ${transport.localId()}`);
       console.log(`pulling from ${peerId}`);
@@ -158,6 +147,7 @@ export function registerPeerSyncCommands(program: Command): void {
         const result = await peer.pullPaginated(peerId, {
           maxOps: maxBatchOps,
           maxBytes: maxBatchBytes,
+          afterHash: record.cursor,
           timeoutMs: Number(opts.timeout) * 1000,
         });
         console.log(
@@ -167,6 +157,11 @@ export function registerPeerSyncCommands(program: Command): void {
         );
         // Scripts read the exit code: a pull that left ops behind did not succeed.
         if (result.pull.abortedReason || rejected > 0) exitCode = 1;
+        savePeerMirror(rootPath, {
+          ...record,
+          pulledAt: new Date().toISOString(),
+          cursor: exitCode === 0 ? result.pull.remoteHeadHash : undefined,
+        });
       } catch (err) {
         console.error(err instanceof Error ? err.message : String(err));
         exitCode = 1;
@@ -179,8 +174,32 @@ export function registerPeerSyncCommands(program: Command): void {
         console.log("  peer's signing key is unknown here; pair the device first (trellis pair)");
       }
       if (unattributed > 0) console.log(`unattributed ${unattributed} (unsigned)`);
-      console.log(`ops ${before} -> ${after}`);
+      console.log(`copy of ${record.name}: ops ${before} -> ${after}`);
       await transport.close();
       process.exit(exitCode);
+    });
+
+  sync
+    .command('copies [name]')
+    .description("List the copies of other machines' stores, or show one copy's issues")
+    .option('--json', 'Print JSON')
+    .action((name: string | undefined, opts: { json?: boolean }) => {
+      const rootPath = resolveRepoRoot();
+      if (!name) {
+        const copies = listPeerMirrors(rootPath);
+        if (opts.json) return console.log(JSON.stringify(copies, null, 2));
+        if (copies.length === 0) return console.log('No copies yet. Make one with trellis wire pull.');
+        for (const c of copies) {
+          console.log(`${c.name}  ${c.endpointId.slice(0, 8)}  pulled ${c.pulledAt ?? 'never'}`);
+        }
+        return;
+      }
+      try {
+        const { engine } = openPeerMirror(rootPath, findPeerMirror(rootPath, name).endpointId);
+        console.log(formatIssueList(engine.listIssues(), { json: opts.json, style: chalk }).join('\n'));
+      } catch (err) {
+        console.error(err instanceof Error ? err.message : String(err));
+        process.exitCode = 1;
+      }
     });
 }

@@ -50,6 +50,8 @@ export interface IrohSyncTransportOptions {
   secretKey?: number[];
   /** Disable relay (offline/test mode). */
   disableRelay?: boolean;
+  /** Hear only this endpoint. Its id is proven by the QUIC handshake. */
+  onlyFrom?: string;
 }
 
 export class IrohSyncTransport implements SyncTransport {
@@ -60,7 +62,7 @@ export class IrohSyncTransport implements SyncTransport {
   private acceptLoopRunning = false;
   private pendingMessages: SyncMessage[] = [];
 
-  private constructor(endpoint: Endpoint) {
+  private constructor(endpoint: Endpoint, private onlyFrom?: string) {
     this.endpoint = endpoint;
   }
 
@@ -86,7 +88,7 @@ export class IrohSyncTransport implements SyncTransport {
         secretKey: opts?.secretKey,
       });
     }
-    const transport = new IrohSyncTransport(endpoint);
+    const transport = new IrohSyncTransport(endpoint, opts?.onlyFrom);
     transport.startAcceptLoop();
     return transport;
   }
@@ -222,6 +224,7 @@ export class IrohSyncTransport implements SyncTransport {
     try {
       const remoteId = conn.remoteId().toString();
       const remoteIdStr = remoteId;
+      if (this.onlyFrom && remoteId !== this.onlyFrom) return;
 
       // Auto-register peer if not already known
       if (!this.peerAddrs.has(remoteIdStr)) {

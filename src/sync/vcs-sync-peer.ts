@@ -34,6 +34,8 @@ export interface TrellisVcsSyncPeerOptions {
   maxBatchOps?: number;
   /** Maximum serialized byte budget per paginated `ops` frame (defaults to 2 MiB). */
   maxBatchBytes?: number;
+  /** Serve only: refuse every op a peer sends. */
+  readOnly?: boolean;
   /** Callback fired when a paginated pull finishes or aborts. */
   onPullComplete?: (info: PullCompleteInfo) => void | Promise<void>;
 }
@@ -80,6 +82,15 @@ export class TrellisVcsSyncPeer {
       getLocalOps: () => this.engine.getOps(),
       opsReader: opts.opsReader,
       onOpsReceived: async (ops) => {
+        if (opts.readOnly) {
+          return {
+            rejections: ops.map((op) => ({
+              hash: op.hash,
+              reason: 'unauthorized' as const,
+              details: 'This machine is serving and takes no changes.',
+            })),
+          };
+        }
         const result = await this.engine.integrateOps(ops);
         this.integrationResults.push(result);
         await opts.onIntegrate?.(result);
