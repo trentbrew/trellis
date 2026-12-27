@@ -529,7 +529,10 @@ export async function planLanePromote(
 
     opsToReplay.push({ sourceOp: op });
     safeOpCount++;
+    // Into both: a conflict is head differing from base, so whatever still
+    // differs came from integration, never from this lane's earlier ops (#38).
     replayOpIntoStore(headStore, op);
+    replayOpIntoStore(baseStore, op);
   }
 
   const blockingConflicts = conflicts.filter(isBlockingConflict);
