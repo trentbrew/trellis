@@ -108,6 +108,20 @@ Signing happens **after** the initial hash and **inside the payload**:
 4. **Recompute `op.hash`** over the full op including the signature fields, so
    `hash` covers the signature and a signed op still passes §3.2 unchanged.
 
+#### Promoted ops
+
+Lane promote re-chains a lane op onto integration as a new op, signed by the
+promoter. The fields it replaces move into the payload as `vcs.promotedFrom`:
+`{ hash, timestamp, previousHash?, v?, parents?, signedBy?, signedWith?, signature? }`.
+It is hashed and signed like any payload key.
+
+To rebuild the source op: take the `vcs` keys **before** `promotedFrom`, in
+order; append its `signedBy`, `signedWith` and `signature`; restore `timestamp`
+and `previousHash` (or `v` and `parents`). `kind` and `agentId` are unchanged.
+Keys after `promotedFrom` were added at promote. The rebuilt op is only a claim
+by the promoter until its hash and signature pass §3.4. Ops promoted before
+2026-12-27 lack the field.
+
 ### 3.4 Verification (normative order)
 
 1. **Structure**: `hash` matches `^trellis:op:[0-9a-f]{64}$`; `kind`,

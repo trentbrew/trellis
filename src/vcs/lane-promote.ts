@@ -10,7 +10,7 @@ import { threeWayTextMerge } from './merge.js';
 import { createVcsOp } from './ops.js';
 import type { GitSyncResult } from '../git/git-sync.js';
 import type { LaneMeta } from './lane.js';
-import type { VcsOp, VcsOpKind } from './types.js';
+import type { PromotedFrom, VcsOp, VcsOpKind, VcsPayload } from './types.js';
 
 // ---------------------------------------------------------------------------
 // Types
@@ -554,10 +554,20 @@ export async function rechainOpForIntegration(
   if (!isVcsOpKindSafe(op.kind)) {
     throw new Error(`Cannot rechain op kind '${op.kind}' for integration replay`);
   }
-  // The source signature covers its lane `previousHash`, so it cannot survive
-  // the rechain: drop the envelope and let `applyOp` re-sign with the local
-  // key. The signed original stays in the lane journal.
-  const { signature: _s, signedBy: _b, signedWith: _w, ...vcs } = op.vcs ?? {};
+  // The source signature covers its lane `previousHash`, so it cannot stay the
+  // op's own signature: move it into `promotedFrom` with the other fields the
+  // rechain replaces, and let `applyOp` re-sign with the local key.
+  const { signature, signedBy, signedWith, ...rest } = op.vcs ?? {};
+  const promotedFrom: PromotedFrom = {
+    hash: op.hash,
+    timestamp: op.timestamp,
+    ...(op.previousHash !== undefined && { previousHash: op.previousHash }),
+    ...(op.v !== undefined && { v: op.v, parents: op.parents ?? [] }),
+    ...(signedBy !== undefined && { signedBy }),
+    ...(signedWith !== undefined && { signedWith }),
+    ...(signature !== undefined && { signature }),
+  };
+  const vcs: VcsPayload = { ...rest, promotedFrom };
   const rechained = await createVcsOp(op.kind as VcsOpKind, {
     agentId: op.agentId,
     previousHash,
@@ -568,6 +578,41 @@ export async function rechainOpForIntegration(
   // on its content, not on which lane happened to author it.
   if (op.laneId) rechained.laneId = op.laneId;
   return rechained;
+}
+
+/**
+ * Rebuild the lane op a promoted op was re-chained from, or `undefined` when it
+ * carries no `promotedFrom` (not promoted, or promoted before ADR 0071).
+ *
+ * The result is a claim by whoever promoted it until it is checked:
+ * `verifyVcsOpHash` for its content, `verifyOpBatch` for its author.
+ */
+export function sourceOpOf(op: VcsOp): VcsOp | undefined {
+  const from = op.vcs?.promotedFrom;
+  if (!op.vcs || !from) return undefined;
+
+  // Key order is part of the preimage (JOURNAL-FORMAT §3.1). Everything before
+  // `promotedFrom` is the source payload, in order. What follows is not: file
+  // ids `applyOp` minted for an older op, and the promoter's own signature.
+  const entries = Object.entries(op.vcs);
+  const vcs = Object.fromEntries(
+    entries.slice(0, entries.findIndex(([key]) => key === 'promotedFrom')),
+  ) as VcsPayload;
+  // `signOp` stamps these last, in this order.
+  if (from.signedBy !== undefined) vcs.signedBy = from.signedBy;
+  if (from.signedWith !== undefined) vcs.signedWith = from.signedWith;
+  if (from.signature !== undefined) vcs.signature = from.signature;
+
+  return {
+    ...(from.v !== undefined && { v: from.v, parents: from.parents ?? [] }),
+    hash: from.hash,
+    kind: op.kind,
+    timestamp: from.timestamp,
+    agentId: op.agentId,
+    ...(from.previousHash !== undefined && { previousHash: from.previousHash }),
+    vcs,
+    ...(op.laneId && { laneId: op.laneId }),
+  };
 }
 
 /**

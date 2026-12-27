@@ -144,7 +144,7 @@ Today's file-order reads differ from the TS store on 5 more reads, all known TS 
 - [ ] Writers mint v2 ops with `parents[]` = observed heads
 - [ ] Declared cardinality on attribute entities. Decompose stops emitting read-derived retracts for declared `one` attributes
 - [ ] Entity tombstone in decompose and the store (TRL-525 option b)
-- [ ] Promoted ops carry their source op hash in the hashed payload
+- [x] Promoted ops carry their source op hash in the hashed payload
 - [ ] Snapshot keyed on (tail, projection fingerprint), saved only from a full fold (TRL-524)
 - [ ] Tombstone compaction: define causal stability
 
@@ -157,3 +157,9 @@ Today's file-order reads differ from the TS store on 5 more reads, all known TS 
 - `b247905`: `src/vcs/causal-fold.ts` reads the journal under decisions 1, 2, 3 and 5. It is read-only, and `trellis issue show` lists the concurrent writes each value overrode. It matches the Rust replay exactly on this repo: 954 conflicts, 52 of them on `status`. The kernel read path does not use it yet.
 - `b490d12` (TRL-524): the integration snapshot is saved only when the store held the journal through the prior tail and the append added exactly one op; otherwise the store is rebuilt. This is the "saved only from a full fold" half of that follow-up. Keying the snapshot on a projection fingerprint is still open, and the version is now 4.
 - `c92a9df` (TRL-525): decision 6 in today's file-order store. `vcs:fileDelete` emits an entity tombstone through one shared apply path, and the causal fold honours it. On a full replay, untyped files go from 51 to 0.
+
+### 2026-12-27: promoted ops keep their source op
+
+Lane promote writes `vcs.promotedFrom`: the source op's hash, timestamp, parent(s) and signature fields, which are exactly what the rechain replaces. This goes further than the hash alone, which would name an original that nobody has once the lane journal is gone. `sourceOpOf` (`src/vcs/lane-promote.ts`) rebuilds the signed original from the promoted op, and the ordinary hash and signature checks apply to it. Lane journals therefore no longer need keeping for provenance.
+
+It covers ops promoted from now on. The 1,554 already lost stay lost. Nothing checks it at ingest or shows it in the CLI yet.

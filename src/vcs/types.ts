@@ -106,6 +106,18 @@ export const ISSUE_TYPES: readonly IssueType[] = [
   'msg',
 ] as const;
 
+/** The fields of a lane op that promote replaces. See `VcsPayload.promotedFrom`. */
+export interface PromotedFrom {
+  hash: string;
+  timestamp: string;
+  previousHash?: string;
+  v?: number;
+  parents?: string[];
+  signedBy?: string;
+  signedWith?: string;
+  signature?: string;
+}
+
 export interface VcsPayload {
   /**
    * Who asserted this op and over what surface (ADR 0021 §2).
@@ -154,6 +166,16 @@ export interface VcsPayload {
   signedBy?: string;
   /** Device id that held the private key (`root` or paired deviceId). ADR 0020. */
   signedWith?: string;
+
+  /**
+   * On an op that lane promote re-chained onto integration: what the rechain
+   * replaced in the source op (ADR 0071). Hashed and signed with the rest of
+   * the payload. `sourceOpOf` rebuilds the original from it, so the author's
+   * time and signature outlive the lane journal.
+   *
+   * Written after every source key. Keys that follow it were added at promote.
+   */
+  promotedFrom?: PromotedFrom;
 
   // Issue tracking
   issueId?: string;
