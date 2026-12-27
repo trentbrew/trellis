@@ -77,6 +77,7 @@
 | ADR 0069: Declared vocabularies; lexicons extend enum-shaped fields without engine patches | proposed | [adr/0069-declared-vocabularies.md](./adr/0069-declared-vocabularies.md) |
 | ADR 0070: Amendment: who may amend a rule or a value, and decisions as graph entities | proposed | [adr/0070-amendment-and-decisions-as-graph-entities.md](./adr/0070-amendment-and-decisions-as-graph-entities.md) |
 | ADR 0071: Local causality and merge semantics: last writer wins by HLC, recorded forks, visible conflicts | proposed | [adr/0071-local-causality-and-merge-semantics.md](./adr/0071-local-causality-and-merge-semantics.md) |
+| ADR 0072: Trellis owns the graph and the repo harness; the host owns the network | proposed | [adr/0072-command-surface-graph-and-host.md](./adr/0072-command-surface-graph-and-host.md) |
 | Architecture Decision Records; Agent Lanes | draft | [adr/README.md](./adr/README.md) |
 ## Design Artifacts
 

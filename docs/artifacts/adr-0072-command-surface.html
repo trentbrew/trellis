@@ -1,0 +1,193 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ADR 0072: who owns which command</title>
+<meta name="doc-source" content="../adr/0072-command-surface-graph-and-host.md@e37ad1d1cf121e2f875c94385548ea647a1f6717">
+<style>
+:root{
+  --bg:#f7f6f3; --panel:#fff; --ink:#1c1b19; --muted:#68655e; --line:rgba(0,0,0,.12);
+  --accent:#b4532f; --good:#2f7d46; --warn:#8a6d0b;
+  --mono:ui-monospace,"JetBrains Mono",monospace; --sans:system-ui,sans-serif;
+}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){
+  color-scheme:dark; --bg:#111110; --panel:#1a1918; --ink:#d2d2d2; --muted:#a5a29b; --line:rgba(255,255,255,.12);
+  --accent:#d97757; --good:#6ac279; --warn:#c9a733;
+}}
+:root[data-theme="dark"]{
+  color-scheme:dark; --bg:#111110; --panel:#1a1918; --ink:#d2d2d2; --muted:#a5a29b; --line:rgba(255,255,255,.12);
+  --accent:#d97757; --good:#6ac279; --warn:#c9a733;
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.55 var(--sans)}
+main{max-width:960px;margin:0 auto;padding:28px 16px 64px;display:flex;flex-direction:column;gap:40px}
+section{display:flex;flex-direction:column;gap:12px;min-width:0}
+h1,h2{font-family:var(--mono);margin:0;text-wrap:balance} h1{font-size:25px} h2{font-size:18px}
+p{margin:0;max-width:68ch} .muted{color:var(--muted)}
+button{font:inherit;color:inherit;background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:6px 11px;cursor:pointer}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:14px;display:flex;flex-direction:column;gap:10px;min-width:0}
+.cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:14px}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+#log{margin:0;padding:0;list-style:none;font:12px/1.5 var(--mono);color:var(--muted);max-height:180px;overflow:auto}
+#state{font:700 28px var(--mono);color:var(--accent)}
+.tag{font:700 11px var(--mono);color:var(--good)} .tag.proposed{color:var(--warn)}
+.scroll{overflow-x:auto}
+table{border-collapse:collapse;width:100%;min-width:480px}
+th,td{text-align:left;padding:7px 9px;border-bottom:1px solid var(--line);vertical-align:top}
+fieldset{border:1px solid var(--line);border-radius:10px;margin:0 0 10px;padding:10px 14px;display:flex;flex-wrap:wrap;gap:14px;min-width:0}
+textarea{width:100%;background:var(--panel);color:var(--ink);border:1px solid var(--line);border-radius:10px;padding:10px;font:12.5px/1.5 var(--mono)}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+
+select,input[type=search]{font:inherit;color:inherit;background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:5px 8px;min-width:0}
+button[aria-pressed=true]{border-color:var(--accent);color:var(--accent)}
+#cmds{max-height:420px;overflow:auto} td code{font-family:var(--mono)} tr.changed td{color:var(--accent)}
+#verdict{font:700 22px var(--mono);color:var(--accent)}
+#flow{margin:0;padding:0;list-style:none;display:flex;flex-direction:column;gap:6px}
+#flow li{display:grid;grid-template-columns:72px 1fr;gap:10px;padding:7px 10px;border:1px solid var(--line);border-radius:8px}
+#flow li b{font:700 12px/1.9 var(--mono)} #flow li.stop{border-color:var(--warn)} #flow li.done{border-color:var(--good)}
+</style>
+</head>
+<body>
+<main>
+<section>
+  <h1>Trellis owns the graph; the host owns the network</h1>
+  <p class="muted">ADR 0072, Proposed, 2026-12-27. Correct any command's place below, then copy your answers at the end.</p>
+</section>
+<section>
+  <h2>Every command, sorted</h2>
+  <div class="row" id="filters"></div>
+  <div class="row"><input type="search" id="find" placeholder="Find a command" aria-label="Find a command"><span id="count" class="muted"></span></div>
+  <div class="scroll panel" id="cmds"><table><thead><tr><th>Command</th><th>Group</th><th>Outcome</th><th>Becomes</th></tr></thead><tbody id="rows"></tbody></table></div>
+</section>
+<section>
+  <h2>Where would a new command go?</h2>
+  <div class="cols">
+    <div class="panel">
+      <label><input type="checkbox" id="machine"> It needs to know about this machine or another one</label>
+      <label><input type="checkbox" id="alone"> Someone needs it in a repo without <code>turtle</code></label>
+    </div>
+    <div class="panel"><span id="verdict"></span><span id="because" class="muted"></span></div>
+  </div>
+</section>
+<section>
+  <h2>One sync between two machines</h2>
+  <p class="muted">Pick a case and see which tool handles each step. Simulated; none of this is built yet.</p>
+  <div class="row" id="cases"></div>
+  <ol id="flow" aria-live="polite"></ol>
+</section>
+<section>
+  <h2>Decided and proposed</h2>
+  <div class="cols">
+    <div class="panel"><span class="tag">YOURS</span><p>Trellis shrinks to the graph and harness layers. <code>turtle</code> handles OS-level commands. Sync rules stay in Trellis while <code>turtle</code> takes the networking.</p></div>
+    <div class="panel"><span class="tag proposed">PROPOSED</span><p>The test, each command's place, <code>sync --stdio</code>, <code>identity device</code>, renaming <code>peer</code> to <code>person</code>, and the order of work.</p></div>
+  </div>
+</section>
+<section>
+  <h2>Your call</h2>
+  <p class="muted">Commands you moved above are included.</p>
+  <div id="questions"></div>
+  <label for="notes">Notes</label>
+  <textarea id="notes" rows="3"></textarea>
+  <div class="row"><button id="copy">Copy my answers</button><span id="copied" class="muted"></span></div>
+  <textarea id="out" rows="8" readonly aria-label="Your answers as text"></textarea>
+</section>
+</main>
+<script id="logic">
+var COMMANDS = [{"c": "entity", "d": "keep", "g": "Graph", "to": ""}, {"c": "fact", "d": "keep", "g": "Graph", "to": ""}, {"c": "link", "d": "keep", "g": "Graph", "to": ""}, {"c": "rule", "d": "keep", "g": "Graph", "to": ""}, {"c": "ontology", "d": "keep", "g": "Graph", "to": ""}, {"c": "lexicon", "d": "keep", "g": "Graph", "to": ""}, {"c": "query", "d": "keep", "g": "Graph", "to": ""}, {"c": "repl", "d": "keep", "g": "Graph", "to": ""}, {"c": "search", "d": "keep", "g": "Graph", "to": ""}, {"c": "reindex", "d": "keep", "g": "Graph", "to": ""}, {"c": "refs", "d": "keep", "g": "Graph", "to": ""}, {"c": "parse", "d": "keep", "g": "Graph", "to": ""}, {"c": "sdiff", "d": "keep", "g": "Graph", "to": ""}, {"c": "db", "d": "keep", "g": "Graph", "to": ""}, {"c": "storage", "d": "keep", "g": "Graph", "to": ""}, {"c": "init", "d": "keep", "g": "Work", "to": ""}, {"c": "status", "d": "keep", "g": "Work", "to": ""}, {"c": "log", "d": "keep", "g": "Work", "to": ""}, {"c": "files", "d": "keep", "g": "Work", "to": ""}, {"c": "diff", "d": "keep", "g": "Work", "to": ""}, {"c": "branch", "d": "keep", "g": "Work", "to": ""}, {"c": "merge", "d": "keep", "g": "Work", "to": ""}, {"c": "milestone", "d": "keep", "g": "Work", "to": ""}, {"c": "checkpoint", "d": "keep", "g": "Work", "to": ""}, {"c": "issue", "d": "keep", "g": "Work", "to": ""}, {"c": "decision", "d": "keep", "g": "Work", "to": ""}, {"c": "adr", "d": "keep", "g": "Work", "to": ""}, {"c": "note", "d": "keep", "g": "Work", "to": ""}, {"c": "plan", "d": "keep", "g": "Work", "to": ""}, {"c": "wip", "d": "keep", "g": "Work", "to": ""}, {"c": "whereami", "d": "keep", "g": "Work", "to": ""}, {"c": "cadence", "d": "keep", "g": "Work", "to": ""}, {"c": "report", "d": "keep", "g": "Work", "to": ""}, {"c": "telos", "d": "keep", "g": "Work", "to": ""}, {"c": "cycle", "d": "keep", "g": "Work", "to": ""}, {"c": "mirror", "d": "keep", "g": "Work", "to": ""}, {"c": "garden", "d": "keep", "g": "Work", "to": ""}, {"c": "git", "d": "keep", "g": "Work", "to": ""}, {"c": "import", "d": "keep", "g": "Work", "to": ""}, {"c": "export", "d": "keep", "g": "Work", "to": ""}, {"c": "watch", "d": "keep", "g": "Work", "to": ""}, {"c": "test", "d": "keep", "g": "Work", "to": ""}, {"c": "ops", "d": "keep", "g": "Work", "to": ""}, {"c": "doctor", "d": "keep", "g": "Work", "to": ""}, {"c": "examples", "d": "keep", "g": "Work", "to": ""}, {"c": "lane", "d": "keep", "g": "Harness, in a repo", "to": ""}, {"c": "guard", "d": "keep", "g": "Harness, in a repo", "to": ""}, {"c": "who", "d": "keep", "g": "Harness, in a repo", "to": ""}, {"c": "presence", "d": "keep", "g": "Harness, in a repo", "to": ""}, {"c": "protocol", "d": "keep", "g": "Harness, in a repo", "to": ""}, {"c": "context", "d": "keep", "g": "Harness, in a repo", "to": ""}, {"c": "mcp", "d": "keep", "g": "Harness, in a repo", "to": ""}, {"c": "agent", "d": "keep", "g": "Harness, in a repo", "to": ""}, {"c": "workflow", "d": "keep", "g": "Harness, in a repo", "to": ""}, {"c": "pipeline", "d": "keep", "g": "Harness, in a repo", "to": ""}, {"c": "profile", "d": "keep", "g": "Harness, in a repo", "to": ""}, {"c": "seed", "d": "keep", "g": "Harness, in a repo", "to": ""}, {"c": "identity", "d": "keep", "g": "Trust and sync", "to": ""}, {"c": "sync", "d": "keep", "g": "Trust and sync", "to": ""}, {"c": "clone", "d": "keep", "g": "Trust and sync", "to": ""}, {"c": "pull", "d": "fold", "g": "Folded", "to": "sync pull"}, {"c": "wire", "d": "fold", "g": "Folded", "to": "sync serve, sync pull"}, {"c": "remote", "d": "fold", "g": "Folded", "to": "sync remote (provisioning becomes an add-on)"}, {"c": "realtime-sync", "d": "fold", "g": "Folded", "to": "sync --watch, sync quarantine"}, {"c": "federation", "d": "fold", "g": "Folded", "to": "sync remote; already marked legacy"}, {"c": "pair", "d": "fold", "g": "Folded", "to": "identity device"}, {"c": "peer", "d": "fold", "g": "Folded", "to": "person"}, {"c": "project", "d": "fold", "g": "Folded", "to": "clone, publish by identity"}, {"c": "ask", "d": "fold", "g": "Folded", "to": "search"}, {"c": "import-git-bug", "d": "fold", "g": "Folded", "to": "import git-bug"}, {"c": "import-github", "d": "fold", "g": "Folded", "to": "import github"}, {"c": "repair", "d": "fold", "g": "Folded", "to": "ops repair"}, {"c": "code", "d": "turtle", "g": "Machine", "to": "turtle agent"}, {"c": "agents", "d": "turtle", "g": "Machine", "to": "turtle agent list"}, {"c": "deploy", "d": "addon", "g": "Hosting", "to": ""}, {"c": "vm", "d": "addon", "g": "Hosting", "to": ""}, {"c": "ledger-sprite", "d": "addon", "g": "Hosting", "to": ""}, {"c": "studio", "d": "addon", "g": "Interfaces", "to": ""}, {"c": "ui", "d": "addon", "g": "Interfaces", "to": ""}, {"c": "admin", "d": "addon", "g": "Interfaces", "to": ""}, {"c": "admin-dev", "d": "addon", "g": "Interfaces", "to": ""}, {"c": "cms", "d": "addon", "g": "Interfaces", "to": ""}, {"c": "registry", "d": "addon", "g": "Packages", "to": ""}, {"c": "add", "d": "addon", "g": "Packages", "to": ""}, {"c": "list", "d": "addon", "g": "Packages", "to": ""}, {"c": "remove", "d": "addon", "g": "Packages", "to": ""}, {"c": "update", "d": "addon", "g": "Packages", "to": ""}, {"c": "publish", "d": "addon", "g": "Packages", "to": ""}, {"c": "skills", "d": "addon", "g": "Packages", "to": ""}, {"c": "browser", "d": "addon", "g": "Browser", "to": ""}, {"c": "sandbox", "d": "addon", "g": "Browser", "to": ""}, {"c": "eval", "d": "addon", "g": "Development", "to": ""}, {"c": "query-stress", "d": "addon", "g": "Development", "to": ""}, {"c": "season", "d": "addon", "g": "Development", "to": ""}];
+var OUTCOMES = { keep: "Keep in Trellis", fold: "Fold into another", turtle: "Move to turtle", addon: "Add-on" };
+function place(machine, alone) {
+  if (machine) return ["turtle", "It is about machines, so the host tool owns it."];
+  if (alone) return ["Trellis", "It has to work in a repo with no host tool installed."];
+  return ["Add-on", "Neither core tool needs it, so it installs separately."];
+}
+var CASES = { clean: "Your own device", stranger: "Not paired", friend: "Paired, not your device", forged: "Bad signature", conflict: "Same id, different value" };
+function flow(kind) {
+  var s = [["turtle", "Finds the other machine on the network"]];
+  if (kind === "stranger") return s.concat([["turtle", "Stops: the machines are not paired, so nothing is sent", "stop"]]);
+  s.push(["turtle", "Opens the encrypted connection the pairing set up"]);
+  s.push(["turtle", "Connects it to trellis sync pull --stdio"]);
+  if (kind === "friend") return s.concat([["trellis", "Stops: the device is not authorized under your identity. It can still send messages", "stop"]]);
+  s.push(["trellis", "Checks each change's hash and signature"]);
+  if (kind === "forged") return s.concat([["trellis", "Rejects the change that does not verify; your graph is untouched", "stop"]]);
+  s.push(["trellis", "Stores the changes in a read-only mirror, apart from your graph"]);
+  if (kind === "conflict") return s.concat([["trellis", "Shows both values and which machine each came from"], ["you", "Choose whether to merge; until then nothing changes", "stop"]]);
+  return s.concat([["you", "Merge when you want to, as a separate command", "done"]]);
+}
+</script>
+<script>
+(function () {
+  var QUESTIONS = [
+    ["agents", "Where does the machine-wide agent list go?", ["turtle", "Trellis"], 0],
+    ["admin", "What happens to admin?", ["API stays, interface is an add-on", "All of it stays", "All of it is an add-on"], 0],
+    ["friend", "What may a paired machine that isn't yours do?", ["Messages only", "Messages, and sync if a person grants it", "Sync by default"], 1],
+    ["names", "How long do old command names last?", ["Until the next major version", "One minor version", "Forever"], 0]
+  ];
+  var $ = function (s) { return document.querySelector(s); };
+  var KEY = "doc-answers:" + document.title, saved = {};
+  try { saved = JSON.parse(localStorage.getItem(KEY) || "{}") || {}; } catch (e) {}
+  var moved = saved.moved || {}, only = "";
+  function button(parent, text, on) { var b = document.createElement("button"); b.textContent = text; b.onclick = function () { on(); parent.querySelectorAll("button").forEach(function (x) { x.setAttribute("aria-pressed", x === b); }); }; parent.appendChild(b); return b; }
+  function draw() {
+    var word = $("#find").value.trim().toLowerCase(), body = $("#rows"), shown = 0; body.textContent = "";
+    COMMANDS.forEach(function (r) {
+      var now = moved[r.c] || r.d;
+      if ((only && now !== only) || (word && (r.c + " " + r.to + " " + r.g).toLowerCase().indexOf(word) < 0)) return;
+      shown++;
+      var tr = document.createElement("tr"), sel = document.createElement("select"), name = document.createElement("code");
+      if (moved[r.c]) tr.className = "changed";
+      name.textContent = r.c; sel.dataset.command = r.c; sel.setAttribute("aria-label", "Outcome for " + r.c);
+      Object.keys(OUTCOMES).forEach(function (k) { sel.add(new Option(OUTCOMES[k], k, false, k === now)); });
+      sel.onchange = function () { if (sel.value === r.d) delete moved[r.c]; else moved[r.c] = sel.value; draw(); keep(); };
+      [name, r.g, sel, moved[r.c] ? "you moved this" : r.to].forEach(function (x) { var td = document.createElement("td"); td.append(x); tr.appendChild(td); });
+      body.appendChild(tr);
+    });
+    $("#count").textContent = shown + " of " + COMMANDS.length;
+  }
+  button($("#filters"), "All " + COMMANDS.length, function () { only = ""; draw(); }).setAttribute("aria-pressed", true);
+  Object.keys(OUTCOMES).forEach(function (k) { button($("#filters"), OUTCOMES[k] + " " + COMMANDS.filter(function (r) { return r.d === k; }).length, function () { only = k; draw(); }).dataset.only = k; });
+  $("#find").oninput = draw;
+  function judge() { var v = place($("#machine").checked, $("#alone").checked); $("#verdict").textContent = v[0]; $("#because").textContent = v[1]; }
+  $("#machine").onchange = $("#alone").onchange = judge; judge();
+  function show(kind) { $("#flow").textContent = ""; flow(kind).forEach(function (s) { var li = document.createElement("li"), b = document.createElement("b"); b.textContent = s[0]; li.append(b, s[1]); if (s[2]) li.className = s[2]; $("#flow").appendChild(li); }); }
+  Object.keys(CASES).forEach(function (k, i) { var b = button($("#cases"), CASES[k], function () { show(k); }); b.dataset.kind = k; b.setAttribute("aria-pressed", i === 0); });
+  show("clean");
+  function picked(id) { return document.querySelector('input[name="' + id + '"]:checked'); }
+  function answers() {
+    var lines = [document.title + ", answers:"];
+    QUESTIONS.forEach(function (q, i) { var c = picked(q[0]); lines.push((i + 1) + ". " + q[1] + " " + (c ? c.value : "(not answered)")); });
+    Object.keys(moved).forEach(function (c) { lines.push("Move " + c + ": " + OUTCOMES[moved[c]]); });
+    if ($("#notes").value.trim()) lines.push("Notes: " + $("#notes").value.trim());
+    return lines.join("\n");
+  }
+  function keep() {
+    var data = { notes: $("#notes").value, moved: moved };
+    QUESTIONS.forEach(function (q) { var c = picked(q[0]); if (c) data[q[0]] = c.value; });
+    try { localStorage.setItem(KEY, JSON.stringify(data)); } catch (e) {}
+    $("#out").value = answers(); $("#copied").textContent = "";
+  }
+  QUESTIONS.forEach(function (q, i) {
+    var f = document.createElement("fieldset"), legend = document.createElement("legend");
+    legend.textContent = (i + 1) + ". " + q[1]; f.appendChild(legend);
+    q[2].forEach(function (choice, n) {
+      var label = document.createElement("label"), input = document.createElement("input");
+      input.type = "radio"; input.name = q[0]; input.id = q[0] + "-" + n; input.value = choice; input.checked = saved[q[0]] === choice; input.onchange = keep;
+      label.append(input, " " + choice + (n === q[3] ? " (recommended)" : "")); f.appendChild(label);
+    });
+    $("#questions").appendChild(f);
+  });
+  $("#notes").value = saved.notes || "";
+  $("#notes").oninput = keep;
+  $("#copy").onclick = function () {
+    var text = answers(); $("#out").value = text;
+    var blocked = function () { $("#out").select(); $("#copied").textContent = "Copy was blocked. Press Ctrl+C."; };
+    try { navigator.clipboard.writeText(text).then(function () { $("#copied").textContent = "Copied."; }, blocked); } catch (e) { blocked(); }
+  };
+
+  draw();
+  $("#out").value = answers();
+})();
+</script>
+</body>
+</html>
