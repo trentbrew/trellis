@@ -94,11 +94,23 @@ describe('causal fold (ADR 0071)', () => {
   it('a multi-valued attribute keeps every value and reports no losers', () => {
     const ops = [
       op('h0', null, 1, []),
-      op('h1', 'h0', 10, [set(E, 'labels', 'a')]),
-      op('h2', 'h0', 20, [set(E, 'labels', 'b')]),
+      op('h1', 'h0', 10, [set(E, 'tags', 'a')]),
+      op('h2', 'h0', 20, [set(E, 'tags', 'b')]),
     ];
     const state = new CausalIndex(ops).fold();
     expect(state.conflicts()).toEqual([]);
+    expect(state.slot(E, 'tags')!.value).toBeDefined();
+  });
+
+  it('labels is one, as stored: conflicting label edits are a conflict', () => {
+    const ops = [
+      op('h0', null, 1, []),
+      op('h1', 'h0', 10, [set(E, 'labels', 'a')]),
+      op('h2', 'h0', 20, [set(E, 'labels', 'b')]),
+    ];
+    const r = new CausalIndex(ops).fold().slot(E, 'labels')!;
+    expect(r.value).toBe('b');
+    expect(r.losers.map((l) => [l.value, l.op])).toEqual([['a', 'h1']]);
   });
 
   it('v2 parents[] merge the heads they name', () => {

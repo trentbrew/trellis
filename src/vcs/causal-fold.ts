@@ -22,14 +22,16 @@
  * state. It is the reference the kernel's read path moves onto, and its counts
  * match the independent Rust replay in `lab/research/nomic-core` (`tree`).
  *
- * Cardinality is not declared on attribute entities yet (KRN-522), so `one`
- * defaults to "every attribute except the known multi-valued ones", the same
- * rule the replay uses.
+ * Cardinality comes from the one declaration table in `attributes.ts`
+ * (ADR 0071 decision 1): kernel attributes are declared `one` or `many`,
+ * `labels` is `one` as stored, and an undeclared generic attribute defaults
+ * to `one`, the same rule the replay uses.
  *
  * @module trellis/vcs
  */
 
 import { decompose } from './decompose.js';
+import { isOneAttribute } from './attributes.js';
 import type { VcsOp } from './types.js';
 
 /**
@@ -37,9 +39,6 @@ import type { VcsOp } from './types.js';
  * with this attribute hides every cell of the entity stamped before it.
  */
 export const DELETE_ATTRIBUTE = '*';
-
-/** Attributes that hold a set today. Everything else is read as `one`. */
-export const MULTI_VALUED_ATTRIBUTES: ReadonlySet<string> = new Set(['labels', 'tags']);
 
 export type FactValue = string | number | boolean;
 
@@ -147,7 +146,7 @@ export function causalOpsFromJournal(ops: readonly VcsOp[]): CausalOp[] {
 export interface CausalFoldOptions {
   /** Fold only facts about entities this accepts. Default: every entity. */
   entity?: (e: string) => boolean;
-  /** Whether an attribute is single-valued. Default: not in `MULTI_VALUED_ATTRIBUTES`. */
+  /** Whether an attribute is single-valued. Default: `isOneAttribute`. */
   one?: (a: string) => boolean;
 }
 
@@ -248,7 +247,7 @@ export class CausalIndex {
   /** Fold the ops, in file order, under ADR 0071's semantics. */
   fold(opts: CausalFoldOptions = {}): CausalState {
     const wants = opts.entity ?? (() => true);
-    const one = opts.one ?? ((a: string) => !MULTI_VALUED_ATTRIBUTES.has(a));
+    const one = opts.one ?? isOneAttribute;
     const slots = new Map<string, Slot>();
     const deleted = new Map<string, Stamp>();
     for (let i = 0; i < this.ops.length; i++) {

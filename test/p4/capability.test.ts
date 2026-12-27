@@ -1,6 +1,6 @@
 import { describe, test, expect } from 'vitest';
 import { EAVStore } from '../../src/core/store/eav-store.js';
-import { decompose } from '../../src/vcs/decompose.js';
+import { applyDecomposed, decompose } from '../../src/vcs/decompose.js';
 import type { EngineContext } from '../../src/vcs/engine-context.js';
 import type { VcsOp } from '../../src/vcs/types.js';
 import {
@@ -32,11 +32,7 @@ function ctx(): EngineContext {
     readAllOps: () => ops,
     getLastOp: () => ops.at(-1),
     applyOp: async (op: VcsOp) => {
-      const d = decompose(op);
-      if (d.deleteFacts.length) store.deleteFacts(d.deleteFacts);
-      if (d.deleteLinks.length) store.deleteLinks(d.deleteLinks);
-      if (d.addFacts.length) store.addFacts(d.addFacts);
-      if (d.addLinks.length) store.addLinks(d.addLinks);
+      applyDecomposed(store, decompose(op));
       ops.push(op);
     },
   };
@@ -87,15 +83,15 @@ describe('zone registry', () => {
     expect(resolveCapability(c.store, MEMBER, zid)).toBe(CapabilityLevel.Member);
   });
 
-  test('rename leaves exactly one alias fact (delete-then-add)', async () => {
+  test('rename leaves exactly one alias fact', async () => {
     const c = ctx();
     const zid = makeZoneId('did:key:zowner', 'w1');
     await defineZone(c, { zoneId: zid, alias: 'Workshop', defaultVisibility: CapabilityLevel.None });
     await renameZone(c, zid, 'Workspace');
 
-    // `alias` is an unbounded-domain register: decompose is pure, so the prior
-    // value rides on the op. If that delete missed, two alias facts would
-    // accumulate and `getZone`'s find() would resolve by insertion order.
+    // `alias` is declared one, so decompose clears the prior value without
+    // naming it; two alias facts would let `getZone`'s find() resolve by
+    // insertion order.
     const aliases = c.store.getFactsByEntity(`zone:${zid}`).filter((f) => f.a === 'alias');
     expect(aliases).toHaveLength(1);
     expect(aliases[0]!.v).toBe('Workspace');
@@ -192,8 +188,8 @@ describe('resolveCapability — deny-by-default + closure', () => {
     await setGrant(c, { principal: MEMBER, zoneId: zid, level: CapabilityLevel.Reader }, OWNER);
     await setGrant(c, { principal: MEMBER, zoneId: zid, level: CapabilityLevel.Owner }, OWNER);
 
-    // Grants are a bounded domain, so decompose enumerates and deletes every
-    // prior level — no accumulation, no position-dependent resolution.
+    // `grant:<principal>` is declared one, so the new level clears the prior
+    // one — no accumulation, no position-dependent resolution.
     const mine = c.store
       .getFactsByEntity(`zone:${zid}`)
       .filter((f) => f.a === `grant:${MEMBER}`);

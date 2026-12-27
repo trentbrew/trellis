@@ -2,7 +2,7 @@
 title: ADR 0071: Local causality and merge semantics: last writer wins by HLC, recorded forks, visible conflicts
 description: Merges are declared per attribute and resolved last-writer-wins by an HLC over the signed timestamp; forks are recorded with parents[], conflicts surfaced, entity deletes are one decision. Amends 0068.
 created: 2026-12-21
-updated: 2026-12-21
+updated: 2026-12-27
 status: proposed
 ---
 
@@ -14,7 +14,7 @@ status: proposed
 **Depends on:** [0068](./0068-substrate-schema-boundary.md) (decision 5, the protocol precondition), [0021](./0021-canonical-op-hashing-and-provenance.md) (preimages, v2 `parents[]`), [0070](./0070-amendment-and-decisions-as-graph-entities.md) (who may amend a declaration)
 **Related:** [0069](./0069-declared-vocabularies.md) (declared vocabularies), [0061](./0061-lexicons.md) (lexicons), [0067](./0067-sqlite-backed-materialized-store.md) (SQLite store), [JOURNAL-FORMAT](../spec/JOURNAL-FORMAT.md)
 **Amends:** 0068
-**View:** [declared cardinality, first slice](../artifacts/adr-0071-declared-cardinality.html) (the 2026-12-27 proposal below)
+**View:** [declared cardinality slice](../artifacts/adr-0071-declared-cardinality.html) (built 2026-12-27)
 **Supersedes:** nothing
 **Superseded by:**
 
@@ -171,9 +171,9 @@ First slice of decision 1 in today's file-order store. Setting an issue's title,
 
 Then the same for a file's `contentHash`, `size`, `language` and `lastModified`, and a criterion's `lastOutput` and `lastRunAt` (version 6). On the turtleos journal that corrected 8 file sizes, changed no other existing reading, and dropped 4,914 superseded facts. `headOpHash` on branches still accumulates; its reader uses the op log.
 
-### 2026-12-27 (proposed): one table declares cardinality for kernel ops
+### 2026-12-27 (built): one table declares cardinality for kernel ops
 
-Not built. This is the next slice of decision 1, replacing the field-by-field fixes above.
+Built. This is the next slice of decision 1, replacing the field-by-field fixes above. `src/vcs/attributes.ts` holds the table; `decompose` applies it once at the end, keeps each op's last value for a `one` attribute, and no longer names old values or calls `setField`. Kernel facts are typed `KernelFact` with an attribute drawn from the table, so an undeclared kernel attribute does not compile. The integration snapshot version is 7.
 
 **The problem.** The store keeps every value an attribute was ever given unless the code that writes it remembers to clear the old one. `decompose` writes about 78 attributes and each case has to remember separately. Forgetting is silent: #39 and the 8 wrong file sizes raised no error.
 
@@ -184,20 +184,18 @@ Not built. This is the next slice of decision 1, replacing the field-by-field fi
 3. **Decided by op kind and attribute name, never by reading the store.** An entity's type isn't always known when an op is folded, so a rule that looked it up could give different answers in different arrival orders. No attribute needs a different cardinality per type today. `status` can be `one` now: its overload is about which *values* are allowed, which is still KRN-522.
 4. **An undeclared kernel attribute doesn't compile.** Kernel cases may only assert names in the table. That is what ends the bug class; the table alone wouldn't.
 5. **Generic store writes are left alone.** `vcs:storeAssert` carries attributes Trellis doesn't own. Adding a second value with `addStoreFact` keeps both, as today. Letting a workspace declare its own is a later slice, on attribute entities under ADR 0070's authority rule.
-6. **`causal-fold.ts` reads the same table** instead of its own list, which calls `labels` multi-valued although it is stored as one joined value. Conflicting label edits then show up as conflicts.
+6. **`causal-fold.ts` reads the same table** instead of its own list, which called `labels` multi-valued although it is stored as one joined value. Conflicting label edits now show up as conflicts.
 
-**Measured** with a throwaway prototype on the turtleos journal, treating every attribute written by a kernel op as `one`:
+**Measured** on the turtleos journal (25,994 ops) after the change, against the previous version 6 source:
 
-| | Today (version 6) | Declared |
+| | Version 6 | Declared |
 | --- | --- | --- |
 | Current readings that change | | **0** |
-| Facts held | 57,106 | 43,767 |
-| Full replay | about 85 ms | about 185 ms |
+| Facts held | 57,316 | 43,913 |
+| Full replay (median of 5) | 89 ms | 189 ms |
 
-The only readings that move are for a reader taking the *oldest* value: 25 branch heads, and the 9 old criteria whose ids collided before TRL-73.
+The parity gate (`nomic-core` `target/release/fold`) exits 0 on the same journal and snapshot. The 1 remaining extra fact is a generic store write to `createdAt` that the table deliberately leaves alone. The only readings that move are for a reader taking the *oldest* value: 25 branch heads, and the 9 old criteria whose ids collided before TRL-73.
 
 **Doesn't cover.** Which of two concurrent writes wins is still file order until the HLC fold is the read path. Links aren't covered. Neither are two facts written straight to the store without an op: a milestone's `affectsFile` and an issue's `durationMs`.
 
-**Order of work.** The table and types; the rule in `decompose`, with the snapshot version raised; delete `setField` and the redundant retracts, checking readings are identical after each; then `causal-fold`. Done when readings on a real journal are unchanged, the parity gate is green, and a kernel attribute missing from the table fails the typecheck.
-
-**Open.** (a) Should generic writes stay as they are? Proposed: yes. (b) Is `labels` `one`, as stored, or split into separate values? Proposed: `one` now. (c) Ship it with the pending release or after? Proposed: with it, so each repo replays once instead of twice.
+**Answered.** (a) Generic writes stay as they are. (b) `labels` is `one`, as stored. (c) Ships with the pending release.

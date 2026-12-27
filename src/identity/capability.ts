@@ -152,10 +152,8 @@ export async function renameZone(
   zoneId: ZoneId,
   alias: string,
 ): Promise<VcsOp> {
-  // `alias` is unbounded, so the prior value has to ride on the op: `decompose`
-  // is pure and cannot read the store to find what to delete. Exact for
-  // sequential renames; concurrent renames by co-owners can leave two alias
-  // facts (ADR 0022 §2's "totally ordered writes" half failing).
+  // `alias` is declared one (ADR 0071 decision 1), so decompose clears the
+  // prior value without naming it; `oldZoneAlias` stays as the writer's record.
   const prior = readAlias(ctx.store, zoneId) ?? '';
   const op = await signIfNeeded(
     ctx,
@@ -212,8 +210,8 @@ export async function setGrant(
     throw new Error('CapabilityLevel.None is never persisted; use retractGrant');
   }
   assertOwner(ctx.store, grant.zoneId, actor);
-  // No prior level is carried: the grant domain is bounded, so `decompose`
-  // enumerates and deletes every possible prior exhaustively.
+  // No prior level is carried: `grant:<principal>` is declared one, so
+  // `decompose` clears whatever level the entity held.
   const op = await signIfNeeded(
     ctx,
     await createVcsOp('vcs:grantSet', {

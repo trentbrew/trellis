@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Declared cardinality (ADR 0071)</title>
-<meta name="doc-source" content="../adr/0071-local-causality-and-merge-semantics.md@06d441744dc4a2bd67ebe124c744d1bd708235bc">
+<meta name="doc-source" content="../adr/0071-local-causality-and-merge-semantics.md@5cdbbbe74ea549260c0b6a801df639b4eddde663">
 <style>
 :root{
   --bg:#f7f6f3; --panel:#fff; --ink:#1c1b19; --muted:#68655e; --line:rgba(0,0,0,.12);
@@ -47,7 +47,7 @@ textarea{width:100%;background:var(--panel);color:var(--ink);border:1px solid va
 <main>
 <section>
   <h1>One table decides which attributes hold a single value</h1>
-  <p class="muted">Proposed 2026-12-27, not built. Write some values and watch what each version of Trellis keeps and shows. Sample data.</p>
+  <p class="muted">Built 2026-12-27. Write some values and watch what version 6 and the built table keep and show. Sample data.</p>
 </section>
 
 <section>
@@ -69,11 +69,11 @@ textarea{width:100%;background:var(--panel);color:var(--ink);border:1px solid va
 <section>
   <h2>Measured on the turtleos journal</h2>
   <div class="scroll"><table>
-    <thead><tr><th></th><th>Today (version 6)</th><th>Declared (prototype)</th></tr></thead>
+    <thead><tr><th></th><th>Version 6</th><th>Declared (built)</th></tr></thead>
     <tbody>
       <tr><td>Current readings that change</td><td></td><td><b>0</b></td></tr>
-      <tr><td>Facts held</td><td>57,106</td><td>43,767</td></tr>
-      <tr><td>Full replay</td><td>about 85 ms</td><td>about 185 ms</td></tr>
+      <tr><td>Facts held</td><td>57,316</td><td>43,913</td></tr>
+      <tr><td>Full replay (median of 5)</td><td>89 ms</td><td>189 ms</td></tr>
     </tbody>
   </table></div>
 </section>
@@ -94,21 +94,11 @@ textarea{width:100%;background:var(--panel);color:var(--ink);border:1px solid va
 </section>
 
 <section>
-  <h2>Decided and proposed</h2>
+  <h2>Decided</h2>
   <div class="cols">
-    <div class="panel"><span class="tag">YOURS</span><p>Draft this as an addition to ADR 0071, and review it before any code.</p></div>
-    <div class="panel"><span class="tag proposed">PROPOSED</span><p>Everything else here. ADR 0071 itself is still Proposed.</p></div>
+    <div class="panel"><span class="tag">BUILT</span><p>Table, typecheck, <code>decompose</code> and <code>causal-fold</code>. Snapshot version 7. The parity gate is green on the turtleos journal.</p></div>
+    <div class="panel"><span class="tag">YOUR ANSWERS</span><p>Generic store writes stay as they are. <code>labels</code> is <code>one</code>, as stored. Ships with the pending release.</p></div>
   </div>
-</section>
-
-<section>
-  <h2>Your call</h2>
-  <p class="muted">Pick, add notes, copy, and paste back.</p>
-  <div id="questions"></div>
-  <label for="notes">Notes</label>
-  <textarea id="notes" rows="3"></textarea>
-  <div class="row"><button id="copy">Copy my answers</button><span id="copied" class="muted"></span></div>
-  <textarea id="out" rows="7" readonly aria-label="Your answers as text"></textarea>
 </section>
 </main>
 
@@ -131,16 +121,10 @@ function writeDeclared(held, v, c) {
 // Readers take the value added last.
 function read(held) { return held.length ? held[held.length - 1] : "(empty)"; }
 </script>
+
 <script>
 (function () {
-  var QUESTIONS = [
-    ["generic", "Leave generic store writes as they are for now?", ["Yes", "No, apply the table to them too"], 0],
-    ["labels", "How should labels be declared?", ["one, as stored today", "Split into separate values"], 0],
-    ["release", "When should it ship?", ["With the pending release", "In the release after"], 0]
-  ];
   var $ = function (s) { return document.querySelector(s); };
-  var KEY = "doc-answers:" + document.title, saved = {};
-  try { saved = JSON.parse(localStorage.getItem(KEY) || "{}") || {}; } catch (e) {}
 
   var c, now, next, asked;
   function chips(el, held) { el.replaceChildren(); held.forEach(function (v) { var s = document.createElement("span"); s.className = "chip"; s.textContent = v; el.append(s); }); }
@@ -171,37 +155,6 @@ function read(held) { return held.length ? held[held.length - 1] : "(empty)"; }
   $("#reset").onclick = function () { open(c.id); };
   open("title");
 
-  function picked(id) { return document.querySelector('input[name="' + id + '"]:checked'); }
-  function answers() {
-    var lines = [document.title + ", answers:"];
-    QUESTIONS.forEach(function (q, i) { var c = picked(q[0]); lines.push((i + 1) + ". " + q[1] + " " + (c ? c.value : "(not answered)")); });
-    if ($("#notes").value.trim()) lines.push("Notes: " + $("#notes").value.trim());
-    return lines.join("\n");
-  }
-  function keep() {
-    var data = { notes: $("#notes").value };
-    QUESTIONS.forEach(function (q) { var c = picked(q[0]); if (c) data[q[0]] = c.value; });
-    try { localStorage.setItem(KEY, JSON.stringify(data)); } catch (e) {}
-    $("#out").value = answers(); $("#copied").textContent = "";
-  }
-  QUESTIONS.forEach(function (q, i) {
-    var f = document.createElement("fieldset"), legend = document.createElement("legend");
-    legend.textContent = (i + 1) + ". " + q[1]; f.appendChild(legend);
-    q[2].forEach(function (choice, n) {
-      var label = document.createElement("label"), input = document.createElement("input");
-      input.type = "radio"; input.name = q[0]; input.id = q[0] + "-" + n; input.value = choice; input.checked = saved[q[0]] === choice; input.onchange = keep;
-      label.append(input, " " + choice + (n === q[3] ? " (recommended)" : "")); f.appendChild(label);
-    });
-    $("#questions").appendChild(f);
-  });
-  $("#notes").value = saved.notes || "";
-  $("#notes").oninput = keep;
-  $("#copy").onclick = function () {
-    var text = answers(); $("#out").value = text;
-    var blocked = function () { $("#out").select(); $("#copied").textContent = "Copy was blocked. Press Ctrl+C."; };
-    try { navigator.clipboard.writeText(text).then(function () { $("#copied").textContent = "Copied."; }, blocked); } catch (e) { blocked(); }
-  };
-  $("#out").value = answers();
 })();
 </script>
 </body>

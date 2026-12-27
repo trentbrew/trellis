@@ -50,8 +50,10 @@ export const INTEGRATION_SNAPSHOT_FILE = 'integration-snapshot.json';
  *     pause note keep only the value set last.
  * 6 — the same for a file's `contentHash`, `size`, `language` and
  *     `lastModified`, and a criterion's `lastOutput` and `lastRunAt`.
+ * 7 — ADR 0071 declared cardinality: one table clears every `one` attribute
+ *     a kernel op asserts, and redundant read-derived retracts are gone.
  */
-export const INTEGRATION_SNAPSHOT_VERSION = 6;
+export const INTEGRATION_SNAPSHOT_VERSION = 7;
 
 export interface PersistedIntegrationSnapshot {
   version: typeof INTEGRATION_SNAPSHOT_VERSION;

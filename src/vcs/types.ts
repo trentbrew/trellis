@@ -92,13 +92,13 @@ export type VcsOpKind =
 /**
  * What kind of thing an issue is (ADR 0026).
  *
- * Bounded and enumerable on purpose: that is what lets `decompose` delete every
- * prior value exhaustively (ADR 0022 §2's safe-register test) instead of relying
- * on insertion order.
+ * Bounded and enumerable on purpose: the value domain is finite. `decompose`
+ * replaces the previous value through the declared cardinality table
+ * (ADR 0071 decision 1), without relying on insertion order.
  */
 export type IssueType = 'epic' | 'issue' | 'spike' | 'msg';
 
-/** Every `IssueType`, for exhaustive delete-then-add in `decompose`. */
+/** Every `IssueType`. */
 export const ISSUE_TYPES: readonly IssueType[] = [
   'epic',
   'issue',

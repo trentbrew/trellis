@@ -7,8 +7,12 @@
 
 import type { Fact, Link } from '../core/store/eav-store.js';
 import type { VcsOp } from './types.js';
-import { ISSUE_TYPES } from './types.js';
 import { writerPrincipal, branchHeadEntity, branchEntityId } from './types.js';
+import {
+  grantAttribute,
+  isOneAttribute,
+  type KernelAttribute,
+} from './attributes.js';
 
 /**
  * Owner principal encoded in a zoneId (`turtle://<ownerDid>/zone/<uuid>`).
@@ -42,10 +46,17 @@ function dirname(p: string): string {
   return i <= 0 ? '.' : p.slice(0, i);
 }
 
+/**
+ * A fact a kernel case asserts or retracts. Its attribute must be declared in
+ * `attributes.ts`, so an undeclared kernel attribute fails the typecheck
+ * (ADR 0071 decision 1, point 4). Generic store writes widen to `Fact`.
+ */
+export type KernelFact = Omit<Fact, 'a'> & { a: KernelAttribute };
+
 export interface DecomposedOp {
-  addFacts: Fact[];
+  addFacts: KernelFact[];
   addLinks: Link[];
-  deleteFacts: Fact[];
+  deleteFacts: KernelFact[];
   deleteLinks: Link[];
   /**
    * Entity tombstones (ADR 0071 decision 6, TRL-525). Every fact of each
@@ -119,17 +130,41 @@ function pickLinks(input: unknown): Link[] {
   });
 }
 
-/** Set a single-valued attribute: the new value replaces whatever is there. */
-function setField(result: DecomposedOp, e: string, a: string, v: string | number): void {
-  result.clearAttributes.push({ e, a });
-  result.addFacts.push({ e, a, v });
+/** Op kinds that carry attributes Trellis doesn't own (generic store API). */
+const GENERIC_STORE_KINDS: ReadonlySet<string> = new Set([
+  'vcs:storeAssert',
+  'vcs:storeRetract',
+  'vcs:storeLink',
+  'vcs:storeUnlink',
+]);
+
+/**
+ * Apply the declared cardinality once, at the end of `decompose` (ADR 0071
+ * decision 1, point 2). For every `one` attribute an op asserts, clear whatever
+ * the entity held and keep only the op's last asserted value. `many`
+ * attributes are untouched. Nothing here reads the store.
+ */
+function applyDeclaredCardinality(result: DecomposedOp): void {
+  const last = new Map<string, KernelFact>();
+  for (const f of result.addFacts) {
+    if (!isOneAttribute(f.a)) continue;
+    last.set(`${f.e}\u0000${f.a}`, f);
+  }
+  if (last.size === 0) return;
+  const keep = new Set(last.values());
+  result.addFacts = result.addFacts.filter(
+    (f) => !isOneAttribute(f.a) || keep.has(f),
+  );
+  for (const f of last.values()) {
+    result.clearAttributes.push({ e: f.e, a: f.a });
+  }
 }
 
 function claimRetractionFacts(
   entityId: string,
   vcs: NonNullable<VcsOp['vcs']>,
-): Fact[] {
-  const facts: Fact[] = [];
+): KernelFact[] {
+  const facts: KernelFact[] = [];
   if (vcs.claimedLaneId) {
     facts.push({ e: entityId, a: 'claimedLaneId', v: vcs.claimedLaneId });
   }
@@ -162,14 +197,6 @@ export function decompose(op: VcsOp): DecomposedOp {
   const vcs = op.vcs;
   if (!vcs) return result;
 
-  if (vcs.issueId && vcs.oldIssueStatus) {
-    result.deleteFacts.push({
-      e: issueEntityId(vcs.issueId),
-      a: 'status',
-      v: vcs.oldIssueStatus,
-    });
-  }
-
   switch (op.kind) {
     case 'vcs:fileAdd': {
       if (!vcs.filePath) break;
@@ -183,15 +210,15 @@ export function decompose(op: VcsOp): DecomposedOp {
       );
       // Replace, not add: a file already in the log is re-added on catch-up.
       if (vcs.contentHash) {
-        setField(result, eid, 'contentHash', vcs.contentHash);
+        result.addFacts.push({ e: eid, a: 'contentHash', v: vcs.contentHash });
       }
       if (vcs.size !== undefined) {
-        setField(result, eid, 'size', vcs.size);
+        result.addFacts.push({ e: eid, a: 'size', v: vcs.size });
       }
       if (vcs.language) {
-        setField(result, eid, 'language', vcs.language);
+        result.addFacts.push({ e: eid, a: 'language', v: vcs.language });
       }
-      setField(result, eid, 'lastModified', op.timestamp);
+      result.addFacts.push({ e: eid, a: 'lastModified', v: op.timestamp });
 
       // Ensure directory entity exists
       result.addFacts.push(
@@ -206,22 +233,15 @@ export function decompose(op: VcsOp): DecomposedOp {
       if (!vcs.filePath) break;
       const eid = fileEntityIdFromPayload(vcs, vcs.filePath);
 
-      // The hash the writer read. The fold no longer needs it (`setField`
-      // clears whatever is there); it stays as the op's record of what it saw.
-      if (vcs.oldContentHash) {
-        result.deleteFacts.push({
-          e: eid,
-          a: 'contentHash',
-          v: vcs.oldContentHash,
-        });
-      }
+      // `oldContentHash` stays on the op as its record of what the writer saw;
+      // the declared cardinality of `contentHash` clears the previous value.
       if (vcs.contentHash) {
-        setField(result, eid, 'contentHash', vcs.contentHash);
+        result.addFacts.push({ e: eid, a: 'contentHash', v: vcs.contentHash });
       }
       if (vcs.size !== undefined) {
-        setField(result, eid, 'size', vcs.size);
+        result.addFacts.push({ e: eid, a: 'size', v: vcs.size });
       }
-      setField(result, eid, 'lastModified', op.timestamp);
+      result.addFacts.push({ e: eid, a: 'lastModified', v: op.timestamp });
       break;
     }
 
@@ -267,10 +287,9 @@ export function decompose(op: VcsOp): DecomposedOp {
         'newDirEntityId',
       );
 
-      // Update path fact
-      result.deleteFacts.push({ e: eid, a: 'path', v: vcs.oldFilePath });
+      // Update path fact (`path` is declared one, so the old value clears)
       result.addFacts.push({ e: eid, a: 'path', v: vcs.filePath });
-      setField(result, eid, 'lastModified', op.timestamp);
+      result.addFacts.push({ e: eid, a: 'lastModified', v: op.timestamp });
 
       // Update directory links
       result.deleteLinks.push({ e1: oldDid, a: 'contains', e2: eid });
@@ -413,31 +432,33 @@ export function decompose(op: VcsOp): DecomposedOp {
       if (!vcs.issueId) break;
       const eid = issueEntityId(vcs.issueId);
       if (vcs.issueType) {
-        // ADR 0026 + ADR 0022 §2: the type domain is bounded, so enumerate and
-        // delete every prior value. That keeps it a real register instead of an
-        // append log read by array position.
-        for (const prior of ISSUE_TYPES) {
-          result.deleteFacts.push({ e: eid, a: 'issueType', v: prior });
-        }
         result.addFacts.push({ e: eid, a: 'issueType', v: vcs.issueType });
       }
       if (vcs.issueStatus) {
         result.addFacts.push({ e: eid, a: 'status', v: vcs.issueStatus });
       }
       if (vcs.issuePriority) {
-        setField(result, eid, 'priority', vcs.issuePriority);
+        result.addFacts.push({ e: eid, a: 'priority', v: vcs.issuePriority });
       }
       if (vcs.issueLabels) {
-        setField(result, eid, 'labels', vcs.issueLabels.join(','));
+        result.addFacts.push({
+          e: eid,
+          a: 'labels',
+          v: vcs.issueLabels.join(','),
+        });
       }
       if (vcs.issueTitle) {
-        setField(result, eid, 'title', vcs.issueTitle);
+        result.addFacts.push({ e: eid, a: 'title', v: vcs.issueTitle });
       }
       if (vcs.issueAssignee) {
-        setField(result, eid, 'assignee', vcs.issueAssignee);
+        result.addFacts.push({ e: eid, a: 'assignee', v: vcs.issueAssignee });
       }
       if (vcs.issueDescription !== undefined) {
-        setField(result, eid, 'description', vcs.issueDescription);
+        result.addFacts.push({
+          e: eid,
+          a: 'description',
+          v: vcs.issueDescription,
+        });
       }
       if (vcs.oldParentIssueId) {
         result.deleteLinks.push({
@@ -464,7 +485,7 @@ export function decompose(op: VcsOp): DecomposedOp {
         { e: eid, a: 'startedAt', v: op.timestamp },
       );
       if (vcs.issueAssignee) {
-        setField(result, eid, 'assignee', vcs.issueAssignee);
+        result.addFacts.push({ e: eid, a: 'assignee', v: vcs.issueAssignee });
       }
       if (vcs.branchName) {
         result.addLinks.push({
@@ -484,7 +505,7 @@ export function decompose(op: VcsOp): DecomposedOp {
         { e: eid, a: 'pausedAt', v: op.timestamp },
       );
       if (vcs.pauseNote) {
-        setField(result, eid, 'pauseNote', vcs.pauseNote);
+        result.addFacts.push({ e: eid, a: 'pauseNote', v: vcs.pauseNote });
       }
       result.deleteFacts.push(...claimRetractionFacts(eid, vcs));
       break;
@@ -496,8 +517,8 @@ export function decompose(op: VcsOp): DecomposedOp {
       result.addFacts.push(
         { e: eid, a: 'status', v: 'in_progress' },
         { e: eid, a: 'resumedAt', v: op.timestamp },
+        { e: eid, a: 'pauseNote', v: '' },
       );
-      setField(result, eid, 'pauseNote', '');
       break;
     }
 
@@ -584,16 +605,17 @@ export function decompose(op: VcsOp): DecomposedOp {
       if (!vcs.criterionId) break;
       const ceid = vcs.criterionId;
       if (vcs.criterionStatus) {
-        for (const prior of ['pending', 'passed', 'failed'] as const) {
-          result.deleteFacts.push({ e: ceid, a: 'status', v: prior });
-        }
         result.addFacts.push({ e: ceid, a: 'status', v: vcs.criterionStatus });
       }
       // An empty string is a run that printed nothing, not a missing output.
       if (vcs.criterionOutput !== undefined) {
-        setField(result, ceid, 'lastOutput', vcs.criterionOutput);
+        result.addFacts.push({
+          e: ceid,
+          a: 'lastOutput',
+          v: vcs.criterionOutput,
+        });
       }
-      setField(result, ceid, 'lastRunAt', op.timestamp);
+      result.addFacts.push({ e: ceid, a: 'lastRunAt', v: op.timestamp });
       break;
     }
 
@@ -867,7 +889,6 @@ export function decompose(op: VcsOp): DecomposedOp {
       if (!vcs.laneId) break;
       const lid = laneEntityId(vcs.laneId);
       if (vcs.laneStatus) {
-        result.deleteFacts.push({ e: lid, a: 'status', v: 'active' });
         result.addFacts.push({ e: lid, a: 'status', v: vcs.laneStatus });
       }
       break;
@@ -876,7 +897,6 @@ export function decompose(op: VcsOp): DecomposedOp {
     case 'vcs:lanePromoteStart': {
       if (!vcs.laneId) break;
       const lid = laneEntityId(vcs.laneId);
-      result.deleteFacts.push({ e: lid, a: 'status', v: 'active' });
       result.addFacts.push({ e: lid, a: 'status', v: 'promoting' });
       break;
     }
@@ -888,7 +908,6 @@ export function decompose(op: VcsOp): DecomposedOp {
     case 'vcs:lanePromoteComplete': {
       if (!vcs.laneId) break;
       const lid = laneEntityId(vcs.laneId);
-      result.deleteFacts.push({ e: lid, a: 'status', v: 'promoting' });
       result.addFacts.push({ e: lid, a: 'status', v: 'promoted' });
       if (vcs.targetBranch) {
         result.addFacts.push({ e: lid, a: 'promotedToBranch', v: vcs.targetBranch });
@@ -899,7 +918,6 @@ export function decompose(op: VcsOp): DecomposedOp {
     case 'vcs:lanePromoteAbort': {
       if (!vcs.laneId) break;
       const lid = laneEntityId(vcs.laneId);
-      result.deleteFacts.push({ e: lid, a: 'status', v: 'promoting' });
       result.addFacts.push({ e: lid, a: 'status', v: 'active' });
       break;
     }
@@ -922,7 +940,7 @@ export function decompose(op: VcsOp): DecomposedOp {
         { e, a: 'defaultVisibility', v: vcs.zoneDefaultVisibility ?? 0 },
         // The zone owner is Owner from creation — authority is self-describing
         // in the id, so this is derived rather than asserted.
-        { e, a: `grant:${owner}`, v: 3 /* CapabilityLevel.Owner */ },
+        { e, a: grantAttribute(owner), v: 3 /* CapabilityLevel.Owner */ },
       );
       if (vcs.zoneParent) {
         result.addFacts.push({ e, a: 'parentZone', v: vcs.zoneParent });
@@ -933,14 +951,8 @@ export function decompose(op: VcsOp): DecomposedOp {
     case 'vcs:zoneRename': {
       if (!vcs.zoneId || vcs.zoneAlias === undefined) break;
       const e = `zone:${vcs.zoneId}`;
-      // `alias` is an UNBOUNDED-domain register, so decompose (which is pure and
-      // cannot read the store) relies on the minter supplying the prior value to
-      // delete. Sequential renames are exact; concurrent renames by co-owners can
-      // leave two alias facts — the ADR 0022 §2 audit criterion failing on the
-      // "totally ordered writes" half. Tracked as a known limitation.
-      if (vcs.oldZoneAlias !== undefined) {
-        result.deleteFacts.push({ e, a: 'alias', v: vcs.oldZoneAlias });
-      }
+      // `alias` is declared one, so the clear handles the prior value without
+      // naming it; `oldZoneAlias` stays on the op as the writer's record.
       result.addFacts.push({ e, a: 'alias', v: vcs.zoneAlias });
       break;
     }
@@ -948,14 +960,9 @@ export function decompose(op: VcsOp): DecomposedOp {
     case 'vcs:grantSet': {
       if (!vcs.zoneId || !vcs.grantPrincipal || !vcs.grantLevel) break;
       const e = `zone:${vcs.zoneId}`;
-      const a = `grant:${vcs.grantPrincipal}`;
-      // Grants are a BOUNDED domain (Reader|Member|Owner), so we can enumerate
-      // and delete every prior value exhaustively — the safe register pattern
-      // from ADR 0022 §2, and the reason this needs no `oldGrantLevel` from the
-      // minter. `None` is never persisted: it is the absence of the fact.
-      for (const prior of [1, 2, 3]) {
-        result.deleteFacts.push({ e, a, v: prior });
-      }
+      const a = grantAttribute(vcs.grantPrincipal);
+      // `grant:<principal>` is declared one, so the clear replaces the prior
+      // level. `None` is never persisted: it is the absence of the fact.
       result.addFacts.push({ e, a, v: vcs.grantLevel });
       break;
     }
@@ -963,9 +970,10 @@ export function decompose(op: VcsOp): DecomposedOp {
     case 'vcs:grantRetract': {
       if (!vcs.zoneId || !vcs.grantPrincipal) break;
       const e = `zone:${vcs.zoneId}`;
-      const a = `grant:${vcs.grantPrincipal}`;
+      const a = grantAttribute(vcs.grantPrincipal);
       // Revocation removes the fact rather than writing None, so the principal
-      // falls back to defaultVisibility. Enumerated for the same reason as above.
+      // falls back to defaultVisibility. A retract asserts nothing, so it still
+      // names every value the bounded domain (Reader|Member|Owner) can hold.
       for (const prior of [1, 2, 3]) {
         result.deleteFacts.push({ e, a, v: prior });
       }
@@ -973,12 +981,14 @@ export function decompose(op: VcsOp): DecomposedOp {
     }
 
     case 'vcs:storeAssert': {
-      result.addFacts.push(...pickFacts(vcs.facts));
+      // Generic store attributes are not kernel attributes; they bypass the
+      // declared table (ADR 0071 decision 1, point 5).
+      result.addFacts.push(...(pickFacts(vcs.facts) as KernelFact[]));
       break;
     }
 
     case 'vcs:storeRetract': {
-      result.deleteFacts.push(...pickFacts(vcs.facts));
+      result.deleteFacts.push(...(pickFacts(vcs.facts) as KernelFact[]));
       break;
     }
 
@@ -1040,6 +1050,8 @@ export function decompose(op: VcsOp): DecomposedOp {
       break;
     }
   }
+
+  if (!GENERIC_STORE_KINDS.has(op.kind)) applyDeclaredCardinality(result);
 
   return result;
 }

@@ -82,12 +82,12 @@ describe('decompose', () => {
 
     const result = decompose(op);
 
-    // Should delete old hash
-    expect(result.deleteFacts).toContainEqual({
+    // The previous hash is cleared by declared cardinality, not named.
+    expect(result.clearAttributes).toContainEqual({
       e: 'file:src/index.ts',
       a: 'contentHash',
-      v: 'sha256:old',
     });
+    expect(result.deleteFacts).toHaveLength(0);
 
     // Should add new hash
     expect(result.addFacts).toContainEqual({
@@ -154,11 +154,12 @@ describe('decompose', () => {
 
     const result = decompose(op);
 
-    // Entity ID stays the same (based on old path)
-    expect(result.deleteFacts).toContainEqual({
+    // Entity ID stays the same (based on old path); `path` is declared one, so
+    // the old value clears without naming it.
+    expect(result.deleteFacts).toHaveLength(0);
+    expect(result.clearAttributes).toContainEqual({
       e: 'file:src/old.ts',
       a: 'path',
-      v: 'src/old.ts',
     });
     expect(result.addFacts).toContainEqual({
       e: 'file:src/old.ts',
