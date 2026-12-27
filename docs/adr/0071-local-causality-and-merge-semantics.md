@@ -163,3 +163,7 @@ Today's file-order reads differ from the TS store on 5 more reads, all known TS 
 Lane promote writes `vcs.promotedFrom`: the source op's hash, timestamp, parent(s) and signature fields, which are exactly what the rechain replaces. This goes further than the hash alone, which would name an original that nobody has once the lane journal is gone. `sourceOpOf` (`src/vcs/lane-promote.ts`) rebuilds the signed original from the promoted op, and the ordinary hash and signature checks apply to it. Lane journals therefore no longer need keeping for provenance.
 
 It covers ops promoted from now on. The 1,554 already lost stay lost. Nothing checks it at ingest or shows it in the CLI yet.
+
+### 2026-12-27: issue fields replace instead of accumulate (#39)
+
+First slice of decision 1 in today's file-order store. Setting an issue's title, description, priority, labels, assignee or pause note clears every value it held (`clearAttributes` in `decompose`), without naming the old one. Before this, setting a field back to an earlier value was ignored. Snapshot version 5. On the turtleos journal all 441 issues read the same as before. Other re-asserted attributes, such as a file's `size`, still accumulate.

@@ -46,8 +46,10 @@ export const INTEGRATION_SNAPSHOT_FILE = 'integration-snapshot.json';
  *     it never show those facts).
  * 4 — TRL-525: `vcs:fileDelete` tombstones the whole file entity, so a
  *     deleted file keeps no `size`, `lastModified` or `language`.
+ * 5 — #39: an issue's title, description, priority, labels, assignee and
+ *     pause note keep only the value set last.
  */
-export const INTEGRATION_SNAPSHOT_VERSION = 4;
+export const INTEGRATION_SNAPSHOT_VERSION = 5;
 
 export interface PersistedIntegrationSnapshot {
   version: typeof INTEGRATION_SNAPSHOT_VERSION;

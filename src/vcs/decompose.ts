@@ -54,6 +54,14 @@ export interface DecomposedOp {
    * deletes the links it means explicitly.
    */
   deleteEntities: string[];
+  /**
+   * Single-valued attributes this op sets (ADR 0071 decision 1): every value
+   * the entity holds for them is removed before the adds. Without it, setting
+   * a field back to a value the store still holds is a no-op that keeps its old
+   * position, and readers that take the last fact see the other value (#39).
+   * The op doesn't name the old value, so a stale writer can't miss it.
+   */
+  clearAttributes: Array<{ e: string; a: string }>;
 }
 
 /** The store surface `applyDecomposed` needs; structural to avoid an import cycle. */
@@ -66,13 +74,17 @@ export interface DecomposedOpTarget {
 }
 
 /**
- * Apply one decomposed op to a store: entity tombstones, then fact and link
- * deletes, then adds. The single apply path for every replay and live write,
+ * Apply one decomposed op to a store: entity tombstones, then cleared
+ * attributes, then fact and link deletes, then adds. The single apply path for every replay and live write,
  * so a projection change lands everywhere at once.
  */
 export function applyDecomposed(store: DecomposedOpTarget, d: DecomposedOp): void {
   for (const e of d.deleteEntities) {
     const facts = store.getFactsByEntity(e);
+    if (facts.length > 0) store.deleteFacts(facts);
+  }
+  for (const { e, a } of d.clearAttributes) {
+    const facts = store.getFactsByEntity(e).filter((f) => f.a === a);
     if (facts.length > 0) store.deleteFacts(facts);
   }
   if (d.deleteFacts.length > 0) store.deleteFacts(d.deleteFacts);
@@ -107,6 +119,12 @@ function pickLinks(input: unknown): Link[] {
   });
 }
 
+/** Set a single-valued issue field: the new value replaces whatever is there. */
+function setIssueField(result: DecomposedOp, e: string, a: string, v: string): void {
+  result.clearAttributes.push({ e, a });
+  result.addFacts.push({ e, a, v });
+}
+
 function claimRetractionFacts(
   entityId: string,
   vcs: NonNullable<VcsOp['vcs']>,
@@ -138,6 +156,7 @@ export function decompose(op: VcsOp): DecomposedOp {
     deleteFacts: [],
     deleteLinks: [],
     deleteEntities: [],
+    clearAttributes: [],
   };
 
   const vcs = op.vcs;
@@ -395,8 +414,7 @@ export function decompose(op: VcsOp): DecomposedOp {
       if (vcs.issueType) {
         // ADR 0026 + ADR 0022 §2: the type domain is bounded, so enumerate and
         // delete every prior value. That keeps it a real register instead of an
-        // append log read by array position — which is what the neighbouring
-        // add-only fields still are.
+        // append log read by array position.
         for (const prior of ISSUE_TYPES) {
           result.deleteFacts.push({ e: eid, a: 'issueType', v: prior });
         }
@@ -406,27 +424,19 @@ export function decompose(op: VcsOp): DecomposedOp {
         result.addFacts.push({ e: eid, a: 'status', v: vcs.issueStatus });
       }
       if (vcs.issuePriority) {
-        result.addFacts.push({ e: eid, a: 'priority', v: vcs.issuePriority });
+        setIssueField(result, eid, 'priority', vcs.issuePriority);
       }
       if (vcs.issueLabels) {
-        result.addFacts.push({
-          e: eid,
-          a: 'labels',
-          v: vcs.issueLabels.join(','),
-        });
+        setIssueField(result, eid, 'labels', vcs.issueLabels.join(','));
       }
       if (vcs.issueTitle) {
-        result.addFacts.push({ e: eid, a: 'title', v: vcs.issueTitle });
+        setIssueField(result, eid, 'title', vcs.issueTitle);
       }
       if (vcs.issueAssignee) {
-        result.addFacts.push({ e: eid, a: 'assignee', v: vcs.issueAssignee });
+        setIssueField(result, eid, 'assignee', vcs.issueAssignee);
       }
       if (vcs.issueDescription !== undefined) {
-        result.addFacts.push({
-          e: eid,
-          a: 'description',
-          v: vcs.issueDescription,
-        });
+        setIssueField(result, eid, 'description', vcs.issueDescription);
       }
       if (vcs.oldParentIssueId) {
         result.deleteLinks.push({
@@ -453,7 +463,7 @@ export function decompose(op: VcsOp): DecomposedOp {
         { e: eid, a: 'startedAt', v: op.timestamp },
       );
       if (vcs.issueAssignee) {
-        result.addFacts.push({ e: eid, a: 'assignee', v: vcs.issueAssignee });
+        setIssueField(result, eid, 'assignee', vcs.issueAssignee);
       }
       if (vcs.branchName) {
         result.addLinks.push({
@@ -473,7 +483,7 @@ export function decompose(op: VcsOp): DecomposedOp {
         { e: eid, a: 'pausedAt', v: op.timestamp },
       );
       if (vcs.pauseNote) {
-        result.addFacts.push({ e: eid, a: 'pauseNote', v: vcs.pauseNote });
+        setIssueField(result, eid, 'pauseNote', vcs.pauseNote);
       }
       result.deleteFacts.push(...claimRetractionFacts(eid, vcs));
       break;
@@ -485,8 +495,8 @@ export function decompose(op: VcsOp): DecomposedOp {
       result.addFacts.push(
         { e: eid, a: 'status', v: 'in_progress' },
         { e: eid, a: 'resumedAt', v: op.timestamp },
-        { e: eid, a: 'pauseNote', v: '' },
       );
+      setIssueField(result, eid, 'pauseNote', '');
       break;
     }
 

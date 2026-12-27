@@ -60,9 +60,7 @@ describe('promote of several lane ops on one entity', () => {
     expect(engine.getIssue(id)?.title).toBe('third');
   });
 
-  // Only that promote carries both ops: reading the value back is a separate
-  // store bug, with or without lanes (re-adding a held value keeps its place).
-  test('a title changed and changed back promotes both ops', async () => {
+  test('a title changed and changed back promotes to the last value', async () => {
     const id = (await engine.createIssue('first')).vcs!.issueId!;
     const lane = await inLane(async () => {
       await engine.updateIssue(id, { title: 'second' });
@@ -71,6 +69,7 @@ describe('promote of several lane ops on one entity', () => {
     const result = await engine.promoteLane(lane);
     expect(result.promoted).toBe(true);
     expect(result.opsToReplay).toHaveLength(2);
+    expect(engine.getIssue(id)?.title).toBe('first');
   });
 
   test('integration changing the same attribute still blocks', async () => {
