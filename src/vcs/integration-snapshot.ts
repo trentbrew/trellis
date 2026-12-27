@@ -48,8 +48,10 @@ export const INTEGRATION_SNAPSHOT_FILE = 'integration-snapshot.json';
  *     deleted file keeps no `size`, `lastModified` or `language`.
  * 5 — #39: an issue's title, description, priority, labels, assignee and
  *     pause note keep only the value set last.
+ * 6 — the same for a file's `contentHash`, `size`, `language` and
+ *     `lastModified`, and a criterion's `lastOutput` and `lastRunAt`.
  */
-export const INTEGRATION_SNAPSHOT_VERSION = 5;
+export const INTEGRATION_SNAPSHOT_VERSION = 6;
 
 export interface PersistedIntegrationSnapshot {
   version: typeof INTEGRATION_SNAPSHOT_VERSION;

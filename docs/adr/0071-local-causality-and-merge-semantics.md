@@ -166,4 +166,6 @@ It covers ops promoted from now on. The 1,554 already lost stay lost. Nothing ch
 
 ### 2026-12-27: issue fields replace instead of accumulate (#39)
 
-First slice of decision 1 in today's file-order store. Setting an issue's title, description, priority, labels, assignee or pause note clears every value it held (`clearAttributes` in `decompose`), without naming the old one. Before this, setting a field back to an earlier value was ignored. Snapshot version 5. On the turtleos journal all 441 issues read the same as before. Other re-asserted attributes, such as a file's `size`, still accumulate.
+First slice of decision 1 in today's file-order store. Setting an issue's title, description, priority, labels, assignee or pause note clears every value it held (`clearAttributes` in `decompose`), without naming the old one. Before this, setting a field back to an earlier value was ignored. Snapshot version 5. On the turtleos journal all 441 issues read the same as before.
+
+Then the same for a file's `contentHash`, `size`, `language` and `lastModified`, and a criterion's `lastOutput` and `lastRunAt` (version 6). On the turtleos journal that corrected 8 file sizes, changed no other existing reading, and dropped 4,914 superseded facts. `headOpHash` on branches still accumulates; its reader uses the op log.

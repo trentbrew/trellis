@@ -119,8 +119,8 @@ function pickLinks(input: unknown): Link[] {
   });
 }
 
-/** Set a single-valued issue field: the new value replaces whatever is there. */
-function setIssueField(result: DecomposedOp, e: string, a: string, v: string): void {
+/** Set a single-valued attribute: the new value replaces whatever is there. */
+function setField(result: DecomposedOp, e: string, a: string, v: string | number): void {
   result.clearAttributes.push({ e, a });
   result.addFacts.push({ e, a, v });
 }
@@ -181,16 +181,17 @@ export function decompose(op: VcsOp): DecomposedOp {
         { e: eid, a: 'type', v: 'FileNode' },
         { e: eid, a: 'path', v: vcs.filePath },
       );
+      // Replace, not add: a file already in the log is re-added on catch-up.
       if (vcs.contentHash) {
-        result.addFacts.push({ e: eid, a: 'contentHash', v: vcs.contentHash });
+        setField(result, eid, 'contentHash', vcs.contentHash);
       }
       if (vcs.size !== undefined) {
-        result.addFacts.push({ e: eid, a: 'size', v: vcs.size });
+        setField(result, eid, 'size', vcs.size);
       }
       if (vcs.language) {
-        result.addFacts.push({ e: eid, a: 'language', v: vcs.language });
+        setField(result, eid, 'language', vcs.language);
       }
-      result.addFacts.push({ e: eid, a: 'lastModified', v: op.timestamp });
+      setField(result, eid, 'lastModified', op.timestamp);
 
       // Ensure directory entity exists
       result.addFacts.push(
@@ -205,7 +206,8 @@ export function decompose(op: VcsOp): DecomposedOp {
       if (!vcs.filePath) break;
       const eid = fileEntityIdFromPayload(vcs, vcs.filePath);
 
-      // Delete old contentHash/size facts, add new ones
+      // The hash the writer read. The fold no longer needs it (`setField`
+      // clears whatever is there); it stays as the op's record of what it saw.
       if (vcs.oldContentHash) {
         result.deleteFacts.push({
           e: eid,
@@ -214,13 +216,12 @@ export function decompose(op: VcsOp): DecomposedOp {
         });
       }
       if (vcs.contentHash) {
-        result.addFacts.push({ e: eid, a: 'contentHash', v: vcs.contentHash });
+        setField(result, eid, 'contentHash', vcs.contentHash);
       }
       if (vcs.size !== undefined) {
-        // We approximate: delete old size by marking for update
-        result.addFacts.push({ e: eid, a: 'size', v: vcs.size });
+        setField(result, eid, 'size', vcs.size);
       }
-      result.addFacts.push({ e: eid, a: 'lastModified', v: op.timestamp });
+      setField(result, eid, 'lastModified', op.timestamp);
       break;
     }
 
@@ -269,7 +270,7 @@ export function decompose(op: VcsOp): DecomposedOp {
       // Update path fact
       result.deleteFacts.push({ e: eid, a: 'path', v: vcs.oldFilePath });
       result.addFacts.push({ e: eid, a: 'path', v: vcs.filePath });
-      result.addFacts.push({ e: eid, a: 'lastModified', v: op.timestamp });
+      setField(result, eid, 'lastModified', op.timestamp);
 
       // Update directory links
       result.deleteLinks.push({ e1: oldDid, a: 'contains', e2: eid });
@@ -424,19 +425,19 @@ export function decompose(op: VcsOp): DecomposedOp {
         result.addFacts.push({ e: eid, a: 'status', v: vcs.issueStatus });
       }
       if (vcs.issuePriority) {
-        setIssueField(result, eid, 'priority', vcs.issuePriority);
+        setField(result, eid, 'priority', vcs.issuePriority);
       }
       if (vcs.issueLabels) {
-        setIssueField(result, eid, 'labels', vcs.issueLabels.join(','));
+        setField(result, eid, 'labels', vcs.issueLabels.join(','));
       }
       if (vcs.issueTitle) {
-        setIssueField(result, eid, 'title', vcs.issueTitle);
+        setField(result, eid, 'title', vcs.issueTitle);
       }
       if (vcs.issueAssignee) {
-        setIssueField(result, eid, 'assignee', vcs.issueAssignee);
+        setField(result, eid, 'assignee', vcs.issueAssignee);
       }
       if (vcs.issueDescription !== undefined) {
-        setIssueField(result, eid, 'description', vcs.issueDescription);
+        setField(result, eid, 'description', vcs.issueDescription);
       }
       if (vcs.oldParentIssueId) {
         result.deleteLinks.push({
@@ -463,7 +464,7 @@ export function decompose(op: VcsOp): DecomposedOp {
         { e: eid, a: 'startedAt', v: op.timestamp },
       );
       if (vcs.issueAssignee) {
-        setIssueField(result, eid, 'assignee', vcs.issueAssignee);
+        setField(result, eid, 'assignee', vcs.issueAssignee);
       }
       if (vcs.branchName) {
         result.addLinks.push({
@@ -483,7 +484,7 @@ export function decompose(op: VcsOp): DecomposedOp {
         { e: eid, a: 'pausedAt', v: op.timestamp },
       );
       if (vcs.pauseNote) {
-        setIssueField(result, eid, 'pauseNote', vcs.pauseNote);
+        setField(result, eid, 'pauseNote', vcs.pauseNote);
       }
       result.deleteFacts.push(...claimRetractionFacts(eid, vcs));
       break;
@@ -496,7 +497,7 @@ export function decompose(op: VcsOp): DecomposedOp {
         { e: eid, a: 'status', v: 'in_progress' },
         { e: eid, a: 'resumedAt', v: op.timestamp },
       );
-      setIssueField(result, eid, 'pauseNote', '');
+      setField(result, eid, 'pauseNote', '');
       break;
     }
 
@@ -588,14 +589,11 @@ export function decompose(op: VcsOp): DecomposedOp {
         }
         result.addFacts.push({ e: ceid, a: 'status', v: vcs.criterionStatus });
       }
-      if (vcs.criterionOutput) {
-        result.addFacts.push({
-          e: ceid,
-          a: 'lastOutput',
-          v: vcs.criterionOutput,
-        });
+      // An empty string is a run that printed nothing, not a missing output.
+      if (vcs.criterionOutput !== undefined) {
+        setField(result, ceid, 'lastOutput', vcs.criterionOutput);
       }
-      result.addFacts.push({ e: ceid, a: 'lastRunAt', v: op.timestamp });
+      setField(result, ceid, 'lastRunAt', op.timestamp);
       break;
     }
 
