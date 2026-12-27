@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>ADR 0072: who owns which command</title>
-<meta name="doc-source" content="../adr/0072-command-surface-graph-and-host.md@e37ad1d1cf121e2f875c94385548ea647a1f6717">
+<meta name="doc-source" content="../adr/0072-command-surface-graph-and-host.md@fe7743199ff1f6a4d1a920654471cf21a1bc3592">
 <style>
 :root{
   --bg:#f7f6f3; --panel:#fff; --ink:#1c1b19; --muted:#68655e; --line:rgba(0,0,0,.12);
@@ -102,7 +102,7 @@ function place(machine, alone) {
   if (alone) return ["Trellis", "It has to work in a repo with no host tool installed."];
   return ["Add-on", "Neither core tool needs it, so it installs separately."];
 }
-var CASES = { clean: "Your own device", stranger: "Not paired", friend: "Paired, not your device", forged: "Bad signature", conflict: "Same id, different value" };
+var CASES = { clean: "Your own device", stranger: "Not paired", friend: "Paired, not your device", forged: "Bad signature", unsigned: "No signature", conflict: "Same id, different value" };
 function flow(kind) {
   var s = [["turtle", "Finds the other machine on the network"]];
   if (kind === "stranger") return s.concat([["turtle", "Stops: the machines are not paired, so nothing is sent", "stop"]]);
@@ -112,6 +112,7 @@ function flow(kind) {
   s.push(["trellis", "Checks each change's hash and signature"]);
   if (kind === "forged") return s.concat([["trellis", "Rejects the change that does not verify; your graph is untouched", "stop"]]);
   s.push(["trellis", "Stores the changes in a read-only mirror, apart from your graph"]);
+  if (kind === "unsigned") return s.concat([["trellis", "Marks them unattributed: nothing proves who wrote them"], ["you", "Merge only with an explicit flag", "stop"]]);
   if (kind === "conflict") return s.concat([["trellis", "Shows both values and which machine each came from"], ["you", "Choose whether to merge; until then nothing changes", "stop"]]);
   return s.concat([["you", "Merge when you want to, as a separate command", "done"]]);
 }
@@ -122,7 +123,8 @@ function flow(kind) {
     ["agents", "Where does the machine-wide agent list go?", ["turtle", "Trellis"], 0],
     ["admin", "What happens to admin?", ["API stays, interface is an add-on", "All of it stays", "All of it is an add-on"], 0],
     ["friend", "What may a paired machine that isn't yours do?", ["Messages only", "Messages, and sync if a person grants it", "Sync by default"], 1],
-    ["names", "How long do old command names last?", ["Until the next major version", "One minor version", "Forever"], 0]
+    ["names", "How long do old command names last?", ["Until the next major version", "One minor version", "Forever"], 0],
+    ["unsigned", "What happens to unsigned changes from another machine?", ["Stay in the mirror; a flag merges them", "Always refused", "Merge like signed ones"], 0]
   ];
   var $ = function (s) { return document.querySelector(s); };
   var KEY = "doc-answers:" + document.title, saved = {};

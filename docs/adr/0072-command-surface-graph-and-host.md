@@ -23,7 +23,8 @@ Trellis has 94 top-level commands. The host tool, `turtle`, has more than a hund
 - **Twelve names exist in both:** `agent`, `ask`, `note`, `ontology`, `peer`, `presence`, `publish`, `remote`, `sandbox`, `search`, `status`, `update`.
 - **Some of them mean different things.** `trellis peer` is a person; `turtle peer` is a machine. `trellis remote` is a hosted ledger; `turtle remote` is a machine snapshot.
 - **Pairing exists twice.** `trellis pair` authorizes a device under a person's identity. `turtle peer pair` compares a code between two machines and keeps an unrelated key.
-- **Seven commands move changes between copies:** `sync`, `realtime-sync`, `wire`, `remote`, `pull`, `clone`, `federation`. They do not all apply the same checks. [0060](./0060-iroh-peer-transport.md) routes `wire` through the `SyncEngine` gates and notes that the daemon appends ops raw (`src/cli/sync-cli.ts:66`).
+- **Seven commands move changes between copies:** `sync`, `realtime-sync`, `wire`, `remote`, `pull`, `clone`, `federation`. They do not all apply the same checks. [0060](./0060-iroh-peer-transport.md) routes `wire` through `engine.integrateOps` (`src/engine.ts:951`), which checks each op's hash and signature. The `realtime-sync` daemon applies only a rate limit and a risk policy, then appends to the journal without either check (`src/cli/sync-cli.ts:66`).
+- **Unsigned ops are accepted.** `integrateOps` verifies a signature when there is one; an op without one is applied and reported as `unattributed`.
 
 The last point is the one that can lose data. Which checks an op passes should not depend on which command carried it.
 
@@ -50,12 +51,13 @@ Merge safety is a property of the graph, so it cannot depend on the host tool be
 
 ### 3. One `sync` command, one set of gates
 
-`trellis sync` replaces `realtime-sync`, `wire`, `remote`, `pull` and `federation`; `clone` stays, for a first copy. Every path goes through `SyncEngine`; the raw append is removed.
+`trellis sync` replaces `realtime-sync`, `wire`, `remote`, `pull` and `federation`; `clone` stays, for a first copy. Every path ends in `engine.integrateOps`, after the daemon's rate limit and risk policy; the raw append is removed.
 
 - `sync pull <address>`, `sync push <address>`, `sync serve`, `sync status`, `sync quarantine`, `sync remote` for saved addresses.
 - An address is a path, an `https:` URL or an Iroh ticket, so Trellis syncs on its own.
 - `sync serve --stdio` and `sync pull --stdio` speak the same protocol over standard input and output. The host tool connects them to a paired machine. This uses the existing `SyncTransport` interface, so the host needs no second engine.
 - A pull from another person or machine lands in a read-only mirror ([0060](./0060-iroh-peer-transport.md) decision 5). Merging it is a separate command.
+- Unsigned ops from another machine stay in the mirror, marked unattributed. Merging them takes an explicit flag.
 
 ### 4. Trellis owns who is trusted; the host owns the ceremony
 
@@ -127,6 +129,7 @@ Keep 60, fold 12, move 2 to the host, make 20 add-ons. What moves to the host is
 2. **Admin.** Its HTTP API serves other clients ([0053](./0053-admin-operator-api.md)). Recommended: keep the API in the library, and make the command and interface an add-on.
 3. **Machines that are paired but not yours.** Recommended: messages only, and no graph sync unless a person grants it.
 4. **How long old names last.** Recommended: until the next major version.
+5. **Unsigned changes from another machine.** Recommended: keep them in the mirror and require a flag to merge, because old journals contain unsigned ops.
 
 ## Alternatives considered
 
