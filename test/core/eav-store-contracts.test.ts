@@ -82,4 +82,34 @@ describe('EAVStore contracts (d840d47)', () => {
     store.addFacts([fact(3)]); // duplicate is skipped
     expect(store.getFactsByEntity('x')).toHaveLength(2);
   });
+
+  it('skips duplicates of a value many entities share, including after deletes', () => {
+    const store = new EAVStore();
+    const type = (i: number) => ({ e: `file:${i}`, a: 'type', v: 'FileNode' });
+    const files = Array.from({ length: 50 }, (_, i) => type(i));
+    store.addFacts(files);
+    store.addFacts(files);
+    expect(store.getStats().totalFacts).toBe(50);
+
+    store.deleteFacts([type(7)]);
+    store.addFacts([type(7), type(7), type(8)]);
+    expect(store.getStats().totalFacts).toBe(50);
+  });
+
+  it('dedupes by type, and when one entity has more values than share the value', () => {
+    const store = new EAVStore();
+    store.addFacts([fact(1), fact(2), fact(3), { e: 'y', a: 'p', v: 1 }]);
+    store.addFacts([fact(1), { e: 'x', a: 'p', v: '1' }]);
+    expect(store.getStats().totalFacts).toBe(5);
+  });
+
+  it('restore does not scan every entity that shares a value', () => {
+    const store = new EAVStore();
+    const facts = Array.from({ length: 40_000 }, (_, i) => ({ e: `file:${i}`, a: 'type', v: 'FileNode' }));
+    const start = performance.now();
+    store.restore({ facts, links: [], catalog: [] });
+    // Linear takes well under a second; the quadratic scan took far longer.
+    expect(performance.now() - start).toBeLessThan(3_000);
+    expect(store.getStats().totalFacts).toBe(40_000);
+  });
 });

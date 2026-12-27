@@ -277,6 +277,15 @@ export class EAVStore {
       const fact = this.facts[bucket];
       return Boolean(fact && fact.e === entity && fact.a === attribute);
     }
+    // A common value (e.g. type=FileNode) can have one bucket entry per entity,
+    // which made bulk loads quadratic. Walk the entity's own, usually tiny, bucket.
+    const own = this.eavIndex.get(entity)?.get(attribute);
+    if (own === undefined) return false;
+    if (typeof own === 'number') return bucket.has(own);
+    if (own.size < bucket.size) {
+      for (const idx of own) if (bucket.has(idx)) return true;
+      return false;
+    }
     for (const idx of bucket) {
       const fact = this.facts[idx];
       if (fact && fact.e === entity && fact.a === attribute) {

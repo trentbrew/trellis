@@ -4,6 +4,10 @@ Notable changes by release date and version. See
 [trellis.computer/changelog](https://trellis.computer/changelog) for the public
 site copy.
 
+## trellis [4.3.5] — 2026-12-24
+
+- **perf(store)** opening a large repo is no longer quadratic in its file count. The duplicate check on every loaded fact scanned all entities sharing the same value (for example every tracked file); it now looks at the entity's own facts. `trellis status` on a repo with 32,772 tracked files goes from 77s to 6.5s. (`40d0d25`)
+
 ## trellis [4.3.4] — 2026-12-21
 
 - **fix(cli)** `trellis studio` launches turtlecode with `--package=turtlecode@latest`. A bare `npx turtlecode` resolved to the caller's own package whenever the project was named `turtlecode`, and failed with "could not determine executable to run". 4.3.3 pinned the name without a version, which still failed in that case.
