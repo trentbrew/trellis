@@ -140,3 +140,15 @@ resolves; pass or fail.
 ## Addenda
 
 <!-- Append dated notes here. Do not rewrite accepted decision text above. -->
+
+**2026-12-29; amended by ADR 0072:** The frozen core's semantics are now the
+Blood formula SPEC (`turtlehq/formula` v0.1.0), implemented in `src/formula` as
+the production expression/value authority. Changes: runtime failures are
+`FormulaErr` values with call spans (parse/budget failures still throw);
+`$if` and `&&`/`||` are lazy/short-circuit; nested paths, `links`/`$get` hops,
+qualified `Deps`, lambdas and opt-in list helpers are part of the core; budgets
+are enforced; `pb-compat` accepts strings, bare calls, comparisons, `!`, `&&`,
+and `||` while still fencing kernel `$` refs; binary operators are
+left-associative; the conformance corpus is `test/formula/blood-corpus.jsonl`
+plus `matrix.jsonl`. The query engine keeps semi-naive Datalog and gains
+`computed`/`rollup` operators over this core in later ADR 0072 slices.

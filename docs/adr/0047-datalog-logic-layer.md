@@ -125,3 +125,15 @@ Goal-directed search ("what would have to change for `laptopUsable` to hold?") i
 - **Two write paths:** the VCS engine's store writes (`trellis` CLI in a repo) don't run kernel middleware. `trellis rule add/enable` runs the same program check itself; other VCS-path writes of `Rule` entities (sync, `entity create -t Rule`) are caught by the engine when a query uses them, not at write time. Closing that gap means running the rule check on VCS store ops too.
 - **CLI:** `trellis rule list | add <source> [--id] [-d] | rm <id> | enable <id> | disable <id>`.
 - **Tests:** `test/core/rule-entities.test.ts` (kernel queries use stored rules, enable/disable, every rejection case, edits, stratified negation across rules, non-rule writes untouched; static checks).
+
+## Addendum; 2026-12-29: expressions route through the formula core (ADR 0072)
+
+ADR 0072 amends the logic layer so it has no separate expression evaluator. The
+semi-naive Datalog algorithm, stratification, rule storage, and Provenance
+remain as decided here. Formula semantics (values/errors, coercions, paths,
+tracked dependencies, budgets, list helpers/lambdas) come from the Blood-specified
+core in `src/formula`. Later slices add two plan operators: `computed` for
+formula fields/projections and `rollup` for related-record aggregates, routing
+`FILTER`, projection, and aggregate expressions through the same parser and
+evaluator. Existing collection formula consumers stay entrypoint-compatible;
+runtime `FormulaErr` values map to `null` where a scalar is required.

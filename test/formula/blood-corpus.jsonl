@@ -1,0 +1,140 @@
+{"id":"cms-arithmetic-mul","dialect":"cms-brace","expr":"{price} * {quantity}","context":{"record":{"price":[12.5],"quantity":4}},"expected":50}
+{"id":"cms-arithmetic-add-sub","dialect":"cms-brace","expr":"{price} + 1 - 2","context":{"record":{"price":[12.5]}},"expected":11.5}
+{"id":"cms-arithmetic-precedence","dialect":"cms-brace","expr":"2 + 3 * 4","context":{"record":{}},"expected":14}
+{"id":"cms-arithmetic-paren","dialect":"cms-brace","expr":"(2 + 3) * 4","context":{"record":{}},"expected":20}
+{"id":"cms-arithmetic-neg","dialect":"cms-brace","expr":"-{price}","context":{"record":{"price":[12.5]}},"expected":-12.5}
+{"id":"cms-arithmetic-missing","dialect":"cms-brace","expr":"{missing} + 7","context":{"record":{}},"expected":7}
+{"id":"pb-nested-list-kept","dialect":"pb-compat","expr":"@customer.discount","context":{"record":{"customer":{"discount":[0.1]}}},"expected":[0.1]}
+{"id":"pb-nested-list-coerced","dialect":"pb-compat","expr":"@customer.discount * 10","context":{"record":{"customer":{"discount":[0.1]}}},"expected":1}
+{"id":"pb-nested-object-field","dialect":"pb-compat","expr":"@customer.tier","context":{"record":{"customer":{"tier":"gold"}}},"expected":"gold"}
+{"id":"pb-nested-request-field","dialect":"pb-compat","expr":"@request.auth.id","context":{"record":{},"request":{"auth":{"id":"user_42"}}},"expected":"user_42"}
+{"id":"pb-nested-list","dialect":"pb-compat","expr":"@tags","context":{"record":{"tags":["a","b"]}},"expected":["a","b"]}
+{"id":"pb-nested-missing-mid","dialect":"pb-compat","expr":"@price.x","context":{"record":{"price":[12.5]}},"expected":null}
+{"id":"pb-nested-missing-deep","dialect":"pb-compat","expr":"@customer.missing.deep","context":{"record":{"customer":{"tier":"gold"}}},"expected":null}
+{"id":"kernel-mul","dialect":"kernel-fn","expr":"$mul($a, $b)","context":{"record":{"a":10,"b":3}},"expected":30}
+{"id":"kernel-add-variadic","dialect":"kernel-fn","expr":"$add($a, $b, 2)","context":{"record":{"a":10,"b":3}},"expected":15}
+{"id":"kernel-sub","dialect":"kernel-fn","expr":"$sub($a, $b)","context":{"record":{"a":10,"b":3}},"expected":7}
+{"id":"kernel-div","dialect":"kernel-fn","expr":"$div($a, 4)","context":{"record":{"a":10}},"expected":2.5}
+{"id":"kernel-gt","dialect":"kernel-fn","expr":"$gt($a, $b)","context":{"record":{"a":10,"b":3}},"expected":true}
+{"id":"kernel-eq-num","dialect":"kernel-fn","expr":"$eq($a, 10)","context":{"record":{"a":10}},"expected":true}
+{"id":"kernel-eq-str","dialect":"kernel-fn","expr":"$eq(\"x\", \"y\")","context":{"record":{}},"expected":false}
+{"id":"kernel-if","dialect":"kernel-fn","expr":"$if($gt($a, $b), \"hi\", \"lo\")","context":{"record":{"a":10,"b":3}},"expected":"hi"}
+{"id":"kernel-round-half","dialect":"kernel-fn","expr":"$round(2.5)","context":{"record":{}},"expected":3}
+{"id":"kernel-round-1.005","dialect":"kernel-fn","expr":"$round(1.005, 2)","context":{"record":{}},"expected":1}
+{"id":"kernel-list-coercion","dialect":"kernel-fn","expr":"$mul($price, $quantity)","context":{"record":{"price":[12.5],"quantity":4}},"expected":50}
+{"id":"kernel-concat-coerce","dialect":"kernel-fn","expr":"$concat(\"n=\", $mul($price, $quantity), null, true)","context":{"record":{"price":[12.5],"quantity":4}},"expected":"n=50true"}
+{"id":"js-num-2","dialect":"kernel-fn","expr":"$concat(2)","context":{"record":{}},"expected":"2"}
+{"id":"js-num-12.5","dialect":"kernel-fn","expr":"$concat(12.5)","context":{"record":{}},"expected":"12.5"}
+{"id":"js-num-float-sum","dialect":"kernel-fn","expr":"$concat($add(0.1, 0.2))","context":{"record":{}},"expected":"0.30000000000000004"}
+{"id":"js-num-1e15","dialect":"kernel-fn","expr":"$concat(1e15)","context":{"record":{}},"expected":"1000000000000000"}
+{"id":"js-num-1e-6","dialect":"kernel-fn","expr":"$concat(1e-6)","context":{"record":{}},"expected":"0.000001"}
+{"id":"js-num-1e-7","dialect":"kernel-fn","expr":"$concat(1e-7)","context":{"record":{}},"expected":"1e-7"}
+{"id":"js-num-1e21","dialect":"kernel-fn","expr":"$concat(1e21)","context":{"record":{}},"expected":"1e+21"}
+{"id":"js-num-neg-zero","dialect":"kernel-fn","expr":"$concat(-0)","context":{"record":{}},"expected":"0"}
+{"id":"js-num-infinity","dialect":"kernel-fn","expr":"$concat($div(1, 0))","context":{"record":{}},"expected":"Infinity"}
+{"id":"js-num-neg-infinity","dialect":"kernel-fn","expr":"$concat($div(-1, 0))","context":{"record":{}},"expected":"-Infinity"}
+{"id":"js-num-nan","dialect":"kernel-fn","expr":"$concat($div(0, 0))","context":{"record":{}},"expected":"NaN"}
+{"id":"lazy-if-true-branch","dialect":"kernel-fn","expr":"$if(true, $a, $nope())","context":{"record":{"a":10}},"expected":10}
+{"id":"lazy-if-false-branch","dialect":"kernel-fn","expr":"$if(false, $nope(), $b)","context":{"record":{"b":3}},"expected":3}
+{"id":"err-eager-arg-unknown","dialect":"kernel-fn","expr":"$add(1, $nope())","context":{"record":{}},"expectErr":{"kind":"UnknownFunction","name":"$nope","span":{"start":8,"end":15}}}
+{"id":"err-arith-propagates","dialect":"kernel-fn","expr":"$mul($nope(), 2)","context":{"record":{}},"expectErr":{"kind":"UnknownFunction","name":"$nope","span":{"start":5,"end":12}}}
+{"id":"err-root-unknown","dialect":"kernel-fn","expr":"$nope()","context":{"record":{}},"expectErr":{"kind":"UnknownFunction","name":"$nope","span":{"start":0,"end":7}}}
+{"id":"pb-mul-ref","dialect":"pb-compat","expr":"@price * 2","context":{"record":{"price":[12.5]}},"expected":25}
+{"id":"pb-string-compare","dialect":"pb-compat","expr":"@customer.tier == \"gold\"","context":{"record":{"customer":{"tier":"gold"}}},"expected":true}
+{"id":"pb-bare-concat","dialect":"pb-compat","expr":"concat(@price, \"x\")","context":{"record":{"price":[12.5]}},"expected":"12.5x"}
+{"id":"pb-kernel-ref-fenced","dialect":"pb-compat","expr":"$add(@price, 1)","expectParseError":{"kind":"PbKernelRefForbidden","span":{"start":0,"end":2}}}
+{"id":"pb-ne-string","dialect":"pb-compat","expr":"@customer.tier != \"silver\"","context":{"record":{"customer":{"tier":"gold"}}},"expected":true}
+{"id":"pb-eq-mismatch","dialect":"pb-compat","expr":"@customer.tier == \"bronze\"","context":{"record":{"customer":{"tier":"gold"}}},"expected":false}
+{"id":"pb-and-true","dialect":"pb-compat","expr":"@price > 10 && @quantity < 5","context":{"record":{"price":[12.5],"quantity":4}},"expected":true}
+{"id":"pb-and-false","dialect":"pb-compat","expr":"@price > 10 && @quantity > 5","context":{"record":{"price":[12.5],"quantity":4}},"expected":false}
+{"id":"pb-or-prefer","dialect":"pb-compat","expr":"@price < 10 || @quantity == 4","context":{"record":{"price":[12.5],"quantity":4}},"expected":true}
+{"id":"pb-not-compare","dialect":"pb-compat","expr":"!(@price > 10) == false","context":{"record":{"price":[12.5]}},"expected":true}
+{"id":"pb-missing-eq-null","dialect":"pb-compat","expr":"@missing == null","context":{"record":{}},"expected":true}
+{"id":"pb-missing-ne-null","dialect":"pb-compat","expr":"@missing != null","context":{"record":{}},"expected":false}
+{"id":"pb-precedence-cmp","dialect":"pb-compat","expr":"2 + 3 * 4 == 14","context":{"record":{}},"expected":true}
+{"id":"pb-left-assoc-sub","dialect":"pb-compat","expr":"10 - 3 - 2","context":{"record":{}},"expected":5}
+{"id":"pb-bool-or-short","dialect":"pb-compat","expr":"true || false","context":{"record":{}},"expected":true}
+{"id":"pb-bool-not","dialect":"pb-compat","expr":"!true","context":{"record":{}},"expected":false}
+{"id":"pb-bool-and-short","dialect":"pb-compat","expr":"false && @price > 10","context":{"record":{"price":[12.5]}},"expected":false}
+{"id":"pb-serialize-and","op":"serialize","dialect":"pb-compat","expr":"@customer.tier == \"gold\" && @price > 10","expected":"((@customer.tier == \"gold\") && (@price > 10))"}
+{"id":"pb-serialize-not-or","op":"serialize","dialect":"pb-compat","expr":"!(@price > 10 || @a == 1)","expected":"(!((@price > 10) || (@a == 1)))"}
+{"id":"pb-serialize-bare-call","op":"serialize","dialect":"pb-compat","expr":"concat(@customer.tier, \"!\")","expected":"concat(@customer.tier, \"!\")"}
+{"id":"kernel-serialize-lambda","op":"serialize","dialect":"kernel-fn","expr":"$filter($items, fn($x) => $x.active)","expected":"$filter($items, fn($x) => $x.active)"}
+{"id":"kernel-serialize-dotted","op":"serialize","dialect":"kernel-fn","expr":"$customer.discount","expected":"$customer.discount"}
+{"id":"cms-serialize-mul","op":"serialize","dialect":"cms-brace","expr":"{price} * 2","expected":"({price} * 2)"}
+{"id":"kernel-serialize-mul","op":"serialize","dialect":"kernel-fn","expr":"$mul($price, $quantity)","expected":"$mul($price, $quantity)"}
+{"id":"pb-serialize-request","op":"serialize","dialect":"pb-compat","expr":"@request.auth.id * @amount","expected":"(@request.auth.id * @amount)"}
+{"id":"pb-parse-unterminated-string","dialect":"pb-compat","expr":"@a == \"gold","expectParseError":{"kind":"UnterminatedString","span":{"start":6,"end":11}}}
+{"id":"cms-parse-unclosed-brace","dialect":"cms-brace","expr":"{price","expectParseError":{"kind":"UnclosedBrace","span":{"start":0,"end":1}}}
+{"id":"cms-parse-empty-field","dialect":"cms-brace","expr":"{ }","expectParseError":{"kind":"EmptyField","span":{"start":0,"end":3}}}
+{"id":"cms-parse-trailing-op","dialect":"cms-brace","expr":"1 +","expectParseError":{"kind":"BadPrimary","span":{"start":3,"end":3}}}
+{"id":"cms-parse-trailing-token","dialect":"cms-brace","expr":"1 2","expectParseError":{"kind":"TrailingTokens","span":{"start":2,"end":3}}}
+{"id":"cms-parse-incomplete-paren","dialect":"cms-brace","expr":"{price} * (2 + ","expectParseError":{"kind":"BadPrimary","span":{"start":15,"end":15}}}
+{"id":"kernel-parse-bad-atom","dialect":"kernel-fn","expr":"$mul($price, 1 + 2)","expectParseError":{"kind":"BadKernelExpr","span":{"start":13,"end":18}}}
+{"id":"pb-parse-expected-paren","dialect":"pb-compat","expr":"round(@price, 1","expectParseError":{"kind":"ExpectedParen","span":{"start":15,"end":15}}}
+{"id":"classify-amount","op":"classify","expr":"@amount * 2","expectedClass":"cms-numeric"}
+{"id":"classify-paren","op":"classify","expr":" (@a + 1) * 2 ","expectedClass":"cms-numeric"}
+{"id":"classify-request-ref","op":"classify","expr":"@request.auth.id * 2","expectedClass":"shablon-rich"}
+{"id":"classify-string","op":"classify","expr":"@role == \"admin\"","expectedClass":"shablon-rich"}
+{"id":"classify-round","op":"classify","expr":"round(@a, 2)","expectedClass":"shablon-rich"}
+{"id":"classify-concat-quote","op":"classify","expr":"concat(@a, 'x')","expectedClass":"shablon-rich"}
+{"id":"classify-kernel-ref","op":"classify","expr":"$mul(@a, 2)","expectedClass":"shablon-rich"}
+{"id":"classify-cms-brace","op":"classify","expr":"{price} * 2","expectedClass":"shablon-rich"}
+{"id":"classify-blank","op":"classify","expr":"   ","expectedClass":"invalid"}
+{"id":"tracked-cms-two-fields","op":"tracked","dialect":"cms-brace","expr":"{price} * {quantity}","context":{"record":{"price":[12.5],"quantity":4}},"expected":50,"expectedDeps":["record.price","record.quantity"]}
+{"id":"tracked-if-skips-untaken","op":"tracked","dialect":"kernel-fn","expr":"$if(true, $a, $b)","context":{"record":{"a":10,"b":3}},"expected":10,"expectedDeps":["record.a"]}
+{"id":"tracked-pb-short-circuit","op":"tracked","dialect":"pb-compat","expr":"false && @price > 10","context":{"record":{"price":[12.5]}},"expected":false,"expectedDeps":[]}
+{"id":"tracked-link-deps","op":"tracked","dialect":"kernel-fn","expr":"$concat($get($customerId, \"tier\"), \" / \", $get($customerId, \"address.city\"))","context":{"record":{"customerId":"c_42"},"links":{"c_42":{"tier":"gold","address":{"city":"Paris"}}}},"expected":"gold / Paris","expectedDeps":["record.customerId","link:c_42.tier","link:c_42.address.city"]}
+{"id":"tracked-lambda-local-excluded","op":"tracked","dialect":"kernel-fn","registry":"lists","expr":"$count($filter($items, fn($x) => $x.active))","context":{"record":{"items":[{"name":"Widget","active":true},{"name":"Gadget","active":false}]}},"expected":1,"expectedDeps":["record.items"]}
+{"id":"kernel-get-whole-link","dialect":"kernel-fn","expr":"$get($customerId)","context":{"record":{"customerId":"c_42"},"links":{"c_42":{"tier":"gold"}}},"expected":{"tier":"gold"}}
+{"id":"kernel-get-missing-link-field","dialect":"kernel-fn","expr":"$get(\"nope\", \"tier\")","context":{"record":{}},"expected":null}
+{"id":"kernel-get-missing-numeric-id","dialect":"kernel-fn","expr":"$get(42, \"tier\")","context":{"record":{}},"expected":null}
+{"id":"kernel-get-numeric-id-stringified","dialect":"kernel-fn","expr":"$get(42)","context":{"record":{},"links":{"42":"numeric id"}},"expected":"numeric id"}
+{"id":"list-sum-pluck","dialect":"kernel-fn","registry":"lists","expr":"$sum($pluck($lineItems, \"amount\"))","context":{"record":{"lineItems":[{"amount":5},{"amount":[7.5]}]}},"expected":12.5}
+{"id":"list-avg-pluck","dialect":"kernel-fn","registry":"lists","expr":"$avg($pluck($lineItems, \"amount\"))","context":{"record":{"lineItems":[{"amount":5},{"amount":[7.5]}]}},"expected":6.25}
+{"id":"list-min-pluck","dialect":"kernel-fn","registry":"lists","expr":"$min($pluck($lineItems, \"amount\"))","context":{"record":{"lineItems":[{"amount":5},{"amount":[7.5]}]}},"expected":5}
+{"id":"list-max-pluck","dialect":"kernel-fn","registry":"lists","expr":"$max($pluck($lineItems, \"amount\"))","context":{"record":{"lineItems":[{"amount":5},{"amount":[7.5]}]}},"expected":7.5}
+{"id":"list-count","dialect":"kernel-fn","registry":"lists","expr":"$count($lineItems)","context":{"record":{"lineItems":[{"amount":5},{"amount":[7.5]}]}},"expected":2}
+{"id":"list-sum-single","dialect":"kernel-fn","registry":"lists","expr":"$sum($oneItem)","context":{"record":{"oneItem":[2]}},"expected":2}
+{"id":"list-at-index","dialect":"kernel-fn","registry":"lists","expr":"$at($tags, 1)","context":{"record":{"tags":["a","b"]}},"expected":"b"}
+{"id":"list-at-out-of-range","dialect":"kernel-fn","registry":"lists","expr":"$at($tags, 5)","context":{"record":{"tags":["a","b"]}},"expected":null}
+{"id":"list-in-found","dialect":"kernel-fn","registry":"lists","expr":"$in(\"b\", $tags)","context":{"record":{"tags":["a","b"]}},"expected":true}
+{"id":"list-in-missing","dialect":"kernel-fn","registry":"lists","expr":"$in(\"z\", $tags)","context":{"record":{"tags":["a","b"]}},"expected":false}
+{"id":"list-join","dialect":"kernel-fn","registry":"lists","expr":"$join($tags, \"-\")","context":{"record":{"tags":["a","b"]}},"expected":"a-b"}
+{"id":"pb-single-list-coerce-add","dialect":"pb-compat","expr":"@oneItem + 1","context":{"record":{"oneItem":[2]}},"expected":3}
+{"id":"kernel-single-list-concat","dialect":"kernel-fn","expr":"$concat($oneItem, \"!\")","context":{"record":{"oneItem":[2]}},"expected":"2!"}
+{"id":"kernel-single-list-eq","dialect":"kernel-fn","expr":"$eq($oneItem, 2)","context":{"record":{"oneItem":[2]}},"expected":true}
+{"id":"kernel-dotted-field","dialect":"kernel-fn","expr":"$customer.tier","context":{"record":{"customer":{"tier":"gold"}}},"expected":"gold"}
+{"id":"kernel-dotted-list","dialect":"kernel-fn","expr":"$customer.discount","context":{"record":{"customer":{"discount":[0.1]}}},"expected":[0.1]}
+{"id":"kernel-get-inline-object","dialect":"kernel-fn","expr":"$get($customer, \"tier\")","context":{"record":{"customer":{"tier":"gold"}}},"expected":"gold"}
+{"id":"kernel-get-inline-list","dialect":"kernel-fn","expr":"$get($customer, \"discount\")","context":{"record":{"customer":{"discount":[0.1]}}},"expected":[0.1]}
+{"id":"inspect-dotted","op":"inspect","dialect":"kernel-fn","expr":"$customer.discount","expectedFields":["record.customer.discount"],"expectedCalls":[]}
+{"id":"lambda-sum-map-amount","dialect":"kernel-fn","registry":"lists","expr":"$sum($map($items, fn($x) => $x.amount))","context":{"record":{"items":[{"name":"Widget","amount":5,"active":true,"tags":["t1","t2"]},{"name":"Gadget","amount":7.5,"active":false,"tags":["t3"]}]}},"expected":12.5}
+{"id":"lambda-count-filter-active","dialect":"kernel-fn","registry":"lists","expr":"$count($filter($items, fn($x) => $x.active))","context":{"record":{"items":[{"name":"Widget","amount":5,"active":true,"tags":["t1","t2"]},{"name":"Gadget","amount":7.5,"active":false,"tags":["t3"]}]}},"expected":1}
+{"id":"lambda-any-active","dialect":"kernel-fn","registry":"lists","expr":"$any($items, fn($x) => $x.active)","context":{"record":{"items":[{"name":"Widget","amount":5,"active":true,"tags":["t1","t2"]},{"name":"Gadget","amount":7.5,"active":false,"tags":["t3"]}]}},"expected":true}
+{"id":"lambda-all-active-false","dialect":"kernel-fn","registry":"lists","expr":"$all($items, fn($x) => $x.active)","context":{"record":{"items":[{"name":"Widget","amount":5,"active":true,"tags":["t1","t2"]},{"name":"Gadget","amount":7.5,"active":false,"tags":["t3"]}]}},"expected":false}
+{"id":"lambda-all-gt-one","dialect":"kernel-fn","registry":"lists","expr":"$all($items, fn($x) => $gt($x.amount, 1))","context":{"record":{"items":[{"name":"Widget","amount":5,"active":true,"tags":["t1","t2"]},{"name":"Gadget","amount":7.5,"active":false,"tags":["t3"]}]}},"expected":true}
+{"id":"lambda-any-gt-hundred","dialect":"kernel-fn","registry":"lists","expr":"$any($items, fn($x) => $gt($x.amount, 100))","context":{"record":{"items":[{"name":"Widget","amount":5,"active":true,"tags":["t1","t2"]},{"name":"Gadget","amount":7.5,"active":false,"tags":["t3"]}]}},"expected":false}
+{"id":"lambda-field-string-map","dialect":"kernel-fn","registry":"lists","expr":"$sum($map($items, \"amount\"))","context":{"record":{"items":[{"name":"Widget","amount":5,"active":true,"tags":["t1","t2"]},{"name":"Gadget","amount":7.5,"active":false,"tags":["t3"]}]}},"expected":12.5}
+{"id":"lambda-field-string-filter","dialect":"kernel-fn","registry":"lists","expr":"$count($filter($items, \"active\"))","context":{"record":{"items":[{"name":"Widget","amount":5,"active":true,"tags":["t1","t2"]},{"name":"Gadget","amount":7.5,"active":false,"tags":["t3"]}]}},"expected":1}
+{"id":"lambda-nested-tags","dialect":"kernel-fn","registry":"lists","expr":"$sum($map($items, fn($x) => $count($map($x.tags, fn($t) => $t))))","context":{"record":{"items":[{"name":"Widget","amount":5,"active":true,"tags":["t1","t2"]},{"name":"Gadget","amount":7.5,"active":false,"tags":["t3"]}]}},"expected":3}
+{"id":"inspect-lambda-filter","op":"inspect","dialect":"kernel-fn","expr":"$filter($items, fn($x) => $x.active)","expectedFields":["record.items"],"expectedCalls":["$filter"]}
+{"id":"inspect-lambda-sum-map","op":"inspect","dialect":"kernel-fn","expr":"$sum($map($items, fn($x) => $x.amount))","expectedFields":["record.items"],"expectedCalls":["$sum","$map"]}
+{"id":"kernel-bare-lambda-not-callable","dialect":"kernel-fn","expr":"fn($x) => $x","context":{"record":{}},"expectErr":{"kind":"LambdaNotCallable","span":{"start":0,"end":0}}}
+{"id":"pb-string-lt","dialect":"pb-compat","expr":"\"a\" < \"b\"","context":{"record":{}},"expected":true}
+{"id":"pb-string-le","dialect":"pb-compat","expr":"\"b\" <= \"a\"","context":{"record":{}},"expected":false}
+{"id":"pb-string-ge","dialect":"pb-compat","expr":"\"abc\" >= \"abb\"","context":{"record":{}},"expected":true}
+{"id":"pb-string-gt-field","dialect":"pb-compat","expr":"@customer.tier > \"apple\"","context":{"record":{"customer":{"tier":"gold"}}},"expected":true}
+{"id":"pb-number-lt-string","dialect":"pb-compat","expr":"@price < \"5\"","context":{"record":{"price":[12.5]}},"expected":false}
+{"id":"pb-parse-depth-exceeded","dialect":"cms-brace","expr":"------1","limits":{"max_depth":2,"fuel":100},"expectParseError":{"kind":"DepthExceeded"}}
+{"id":"pb-parse-fuel-exhausted","dialect":"cms-brace","expr":"1 + 2 + 3","limits":{"max_depth":64,"fuel":2},"expectParseError":{"kind":"FuelExhausted"}}
+{"id":"eval-depth-exceeded","op":"evalThrows","dialect":"cms-brace","expr":"------1","context":{"record":{}},"limits":{"max_depth":2,"fuel":100},"expectThrows":"DepthExceeded"}
+{"id":"eval-fuel-exhausted","op":"evalThrows","dialect":"cms-brace","expr":"1 + 2 + 3","context":{"record":{}},"limits":{"max_depth":64,"fuel":2},"expectThrows":"FuelExhausted"}
+{"id":"report-fuel-and-depth","op":"report","dialect":"cms-brace","expr":"2 + 3 * 4","context":{"record":{}},"limits":{"max_depth":64,"fuel":100},"expected":14,"expectedFuelUsed":5,"expectedMaxDepth":2}
+{"id":"pb-bare-round","dialect":"pb-compat","expr":"round(@price * 1.07, 1)","context":{"record":{"price":[12.5]}},"expected":13.4}
+{"id":"pb-bare-concat-fields","dialect":"pb-compat","expr":"concat(@customer.tier, \"-\", @quantity)","context":{"record":{"customer":{"tier":"gold"},"quantity":4}},"expected":"gold-4"}
+{"id":"kernel-get-link-hop","op":"tracked","dialect":"kernel-fn","expr":"$get(\"a\", \"next.city\")","context":{"record":{},"links":{"a":{"next":{"@id":"b"}},"b":{"city":"Paris"}}},"expected":"Paris","expectedDeps":["link:a.next.city","link:b.city"]}
+{"id":"kernel-concat-list-display","dialect":"kernel-fn","expr":"$concat($tags)","context":{"record":{"tags":["a","b"]}},"expected":"[list]"}
+{"id":"kernel-concat-object-display","dialect":"kernel-fn","expr":"$concat($customer)","context":{"record":{"customer":{"tier":"gold"}}},"expected":"[object]"}
+{"id":"kernel-unknown-function-default-registry","dialect":"kernel-fn","expr":"$vat($price)","context":{"record":{"price":[12.5]}},"expectErr":{"kind":"UnknownFunction","name":"$vat","span":{"start":0,"end":12}}}
+{"id":"kernel-list-helper-absent-by-default","dialect":"kernel-fn","expr":"$sum($tags)","context":{"record":{"tags":["a"]}},"expectErr":{"kind":"UnknownFunction","name":"$sum","span":{"start":0,"end":11}}}

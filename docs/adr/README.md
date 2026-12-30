@@ -64,6 +64,7 @@ Desk issue: **TRL-35** (W0), **TRL-36** (W1). Plan:
 | [0069](./0069-declared-vocabularies.md) | Declared vocabularies | Enum-shaped fields take their values from lexicons (`extends: { "Type.field": [...] }`); built-ins are the `trellis` lexicon; undeclared values fail closed; first consumer `Device.kind` (proposed) |
 | [0070](./0070-amendment-and-decisions-as-graph-entities.md) | Amendment; decisions as graph entities | Amendment is owner-signed; a vocabulary declares open vs closed and reopening is the highest-authority act; a decision is a `Decision` entity with the markdown as its projection; work-to-decision dependency is `blockedBy`, and `issue show` / `wip` must render it; bootstrap seam stated (proposed) |
 | [0071](./0071-local-causality-and-merge-semantics.md) | Local causality and merge semantics | Merges are declared per attribute and resolved last-writer-wins by an HLC over the signed `timestamp`; forks are recorded with `parents[]`, conflicts surfaced, entity deletes are one decision, history is never rewritten. Amends 0068. |
+| [0072](./0072-formula-engine-as-query-expression-core.md) | Formula engine as query expression core | Blood-specified formula core in TS `src/formula` is the single value/expression authority; query engine keeps semi-naive Datalog and adds `computed`/`rollup` plan operators; tracked deps, lambdas, budgets, error-as-value (`FormulaErr`); amends 0059 and 0047 (proposed; slice 1 implemented) |
 
 ### Product / explorer shell
 

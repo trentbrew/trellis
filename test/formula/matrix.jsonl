@@ -9,10 +9,11 @@
 {"id":"c-paren","dialect":"cms-brace","expr":"({price} + 1) * 2","context":{"record":{"price":3}},"expected":8,"roundtrip":true}
 {"id":"c-array-unwrap","dialect":"cms-brace","expr":"{qty} * 2","context":{"record":{"qty":[7]}},"expected":14,"roundtrip":true}
 {"id":"p-mul","dialect":"pb-compat","expr":"@price * @quantity","context":{"record":{"price":2,"quantity":4}},"expected":8,"roundtrip":true}
-{"id":"p-request","dialect":"pb-compat","expr":"@request.auth.id != '' && @price * 2","context":{"record":{"price":5},"request":{"auth":{"id":"user1"}}},"expected":10,"roundtrip":false,"skip":true,"notes":"boolean && not in v1 infix; eval numeric part only in p-mul-simple"}
+{"id":"p-request","dialect":"pb-compat","expr":"@request.auth.id != '' && @price * 2","context":{"record":{"price":5},"request":{"auth":{"id":"user1"}}},"expected":true,"roundtrip":true,"notes":"boolean && returns a boolean (Blood SPEC 4.1, ADR 0072)"}
 {"id":"p-mul-simple","dialect":"pb-compat","expr":"@total / @count","context":{"record":{"total":9,"count":3}},"expected":3,"roundtrip":true}
-{"id":"p-rich-concat","dialect":"pb-compat","expr":"concat(@a, @b)","expectError":true}
-{"id":"p-rich-string","dialect":"pb-compat","expr":"@a + \"x\"","expectError":true}
+{"id":"p-rich-concat","dialect":"pb-compat","expr":"concat(@a, @b)","context":{"record":{"a":"a","b":"b"}},"expected":"ab","roundtrip":true,"notes":"bare calls and strings now accepted by pb-compat (ADR 0072)"}
+{"id":"p-rich-string","dialect":"pb-compat","expr":"@a == \"x\"","context":{"record":{"a":"x"}},"expected":true,"roundtrip":true,"notes":"string comparisons now accepted by pb-compat (ADR 0072)"}
+{"id":"p-kernel-ref-forbidden","dialect":"pb-compat","expr":"$add(@a, 1)","expectError":true,"notes":"kernel $ refs stay fenced out of pb-compat"}
 {"id":"k-missing-field","dialect":"kernel-fn","expr":"$mul($price, $quantity)","context":{"record":{"price":10}},"expected":0,"roundtrip":false,"notes":"null coerces to 0 in numeric mul"}
 {"id":"sh-cms-mul","kind":"classify","expr":"@price * @qty","expectedClass":"cms-numeric"}
 {"id":"sh-cms-paren","kind":"classify","expr":"(@a + @b) / 2","expectedClass":"cms-numeric"}

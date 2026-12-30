@@ -25,7 +25,7 @@ import {
 import type { EAVStore } from '../store/eav-store.js';
 import { evaluateRollup } from '../computation/rollup.js';
 import { parse as parseFormula } from '../../formula/parse.js';
-import { parseAndEvaluate } from '../../formula/index.js';
+import { isFormulaErr, parseAndEvaluate } from '../../formula/index.js';
 import type { ExprNode } from '../../formula/ir.js';
 
 const VERSION = '1.0.0';
@@ -808,9 +808,15 @@ function formulaFieldRefs(node: ExprNode): string[] {
     case 'field':
       return node.scope === 'record' ? [node.path[0]!] : [];
     case 'binop':
+    case 'cmp':
+    case 'and':
+    case 'or':
       return [...formulaFieldRefs(node.left), ...formulaFieldRefs(node.right)];
     case 'unary':
+    case 'not':
       return formulaFieldRefs(node.arg);
+    case 'lambda':
+      return formulaFieldRefs(node.body);
     case 'call':
       return node.args.flatMap(formulaFieldRefs);
     default:
@@ -967,7 +973,8 @@ export function computeCollectionFieldValues(
   for (const field of collectionFields) {
     if (field.valueType !== 'formula' || !field.formula) continue;
     try {
-      values[field.key] = parseAndEvaluate(field.formula, 'kernel-fn', { record: recordForFormulas });
+      const result = parseAndEvaluate(field.formula, 'kernel-fn', { record: recordForFormulas });
+      values[field.key] = isFormulaErr(result) ? null : result;
     } catch {
       values[field.key] = null;
     }
