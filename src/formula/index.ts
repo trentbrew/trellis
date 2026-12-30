@@ -13,6 +13,16 @@ import type { EvalReport, EvaluateOptions } from './evaluate.js';
 
 export type { DialectTag, ExprNode, EvalContextV1, EvalReport, EvaluateOptions };
 export type { Scope, BinOp, CmpOp, Span } from './ir.js';
+export {
+  FormulaCache,
+  createFormulaCache,
+  stableValueKey,
+} from './cache.js';
+export type {
+  FormulaCacheOptions,
+  FormulaCacheEvaluateOptions,
+  CachedFormulaResult,
+} from './cache.js';
 export type { AstInfo, FieldRef } from './inspect.js';
 export type { Limits, LimitsInput } from './limits.js';
 export { ParseError, FormulaError, FormulaErr, isFormulaErr } from './errors.js';

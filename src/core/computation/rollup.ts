@@ -1,5 +1,9 @@
 /**
  * Ontology rollup evaluation — aggregates over graph links or join-entities.
+ *
+ * Supported aggregations are evaluated as formulas over the shared formula
+ * core (ADR 0072 slice 4), so rollups use the same list/number/coercion rules
+ * and carry dependency keys for caching/invalidation.
  */
 
 import type { EAVStore, Atom } from '../store/eav-store.js';
@@ -8,12 +12,18 @@ import type {
   RollupConfig,
   SchemaDefinition,
 } from '../ontology/types.js';
+import { evaluateRollupFormulaTracked } from './formula-runtime.js';
 
 export interface RollupEvalContext {
   store: EAVStore;
   entityId: string;
   schema?: SchemaDefinition;
   getEntityType?: (entityId: string) => string | undefined;
+}
+
+export interface RollupTrackedResult {
+  value: Atom;
+  deps: string[];
 }
 
 /** Collect related entity ids for a rollup field. */
@@ -68,63 +78,65 @@ function readTargetValue(
   return facts.find((f) => f.a === targetProperty)?.v;
 }
 
-function toNumbers(values: Atom[]): number[] {
-  const nums: number[] = [];
-  for (const v of values) {
-    if (typeof v === 'number' && Number.isFinite(v)) nums.push(v);
+const AGGREGATION_BUILTIN: Record<string, string> = {
+  sum: '$sum',
+  avg: '$avg',
+  min: '$min',
+  max: '$max',
+  median: '$median',
+  mode: '$mode',
+};
+
+/** Build the formula expression for a rollup aggregation over related ids. */
+export function rollupFormula(rollup: RollupConfig): string {
+  if (rollup.aggregation === 'count') return '$count($ids)';
+  const fn = AGGREGATION_BUILTIN[rollup.aggregation];
+  if (!fn) return '0';
+  const property = JSON.stringify(rollup.targetProperty);
+  return `${fn}($map($ids, fn($id) => $get($id, ${property})))`;
+}
+
+export function evaluateRollupTracked(
+  rollup: RollupConfig,
+  ctx: RollupEvalContext,
+): RollupTrackedResult {
+  const related = collectRollupRelatedIds(rollup, ctx);
+  const links: Record<string, unknown> = {};
+  if (rollup.aggregation !== 'count') {
+    for (const id of related) {
+      const value = readTargetValue(ctx.store, id, rollup.targetProperty);
+      links[id] = {
+        [rollup.targetProperty === 'id' ? 'id' : rollup.targetProperty]:
+          value === undefined ? null : value,
+      };
+    }
   }
-  return nums;
+
+  const expression = rollupFormula(rollup);
+  const { value, deps } = evaluateRollupFormulaTracked(
+    expression,
+    { ids: related },
+    links,
+  );
+
+  if (rollup.aggregation === 'count') {
+    return { value: typeof value === 'number' ? value : related.length, deps };
+  }
+  if (
+    value === null ||
+    value === undefined ||
+    typeof value === 'number' && Number.isNaN(value)
+  ) {
+    return { value: 0, deps };
+  }
+  return { value: value as Atom, deps };
 }
 
 export function evaluateRollup(
   rollup: RollupConfig,
   ctx: RollupEvalContext,
 ): Atom {
-  const related = collectRollupRelatedIds(rollup, ctx);
-
-  if (rollup.aggregation === 'count') {
-    return related.length;
-  }
-
-  const values = related
-    .map((id) => readTargetValue(ctx.store, id, rollup.targetProperty))
-    .filter((v): v is Atom => v !== undefined);
-
-  const nums = toNumbers(values);
-  if (nums.length === 0) return 0;
-
-  switch (rollup.aggregation) {
-    case 'sum':
-      return nums.reduce((a, b) => a + b, 0);
-    case 'avg':
-      return nums.reduce((a, b) => a + b, 0) / nums.length;
-    case 'min':
-      return Math.min(...nums);
-    case 'max':
-      return Math.max(...nums);
-    case 'median': {
-      const sorted = [...nums].sort((a, b) => a - b);
-      const mid = Math.floor(sorted.length / 2);
-      return sorted.length % 2 === 0
-        ? (sorted[mid - 1]! + sorted[mid]!) / 2
-        : sorted[mid]!;
-    }
-    case 'mode': {
-      const freq = new Map<number, number>();
-      for (const n of nums) freq.set(n, (freq.get(n) ?? 0) + 1);
-      let best = nums[0]!;
-      let bestCount = 0;
-      for (const [n, c] of freq) {
-        if (c > bestCount) {
-          best = n;
-          bestCount = c;
-        }
-      }
-      return best;
-    }
-    default:
-      return 0;
-  }
+  return evaluateRollupTracked(rollup, ctx).value;
 }
 
 /** Project ontology relation fields from graph links onto a binding row. */

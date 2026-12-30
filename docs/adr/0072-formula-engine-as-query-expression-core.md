@@ -180,13 +180,13 @@ the SPEC/corpus issue is resolved in the reference first, then mirrored here.
   adapters updated.
 - [ ] Slice 2: tighten `src/formula/SPEC.md` and keep `blood-corpus.jsonl`
   regenerated/audited against the Blood reference tests.
-- [ ] Slice 3: `computed` plan operator and projection/filter routing through
+- [x] Slice 3: `computed` plan operator and projection/filter routing through
   the formula core; consume `evaluateTracked` dependencies.
-- [ ] Slice 4: `rollup` plan operator and collection computed-field migration
+- [x] Slice 4: `rollup` plan operator and collection computed-field migration
   (replace remaining `ExprEvaluator` call sites, including `logic-middleware`).
-- [ ] Slice 5: Datalog rule bodies/predicates and aggregate expressions over
+- [x] Slice 5: Datalog rule bodies/predicates and aggregate expressions over
   the formula core; keep semi-naive evaluation and stratification unchanged.
-- [ ] Slice 6: cache/invalidation keyed by dependency keys; SQLite/substrate
+- [x] Slice 6: cache/invalidation keyed by dependency keys; SQLite/substrate
   projection if needed; remove superseded expression helpers.
 - [ ] Verify downstream surfaces (shablon PB fence, CMS client formula path,
   turtlenote computed fields) against the updated corpus and classifiers.

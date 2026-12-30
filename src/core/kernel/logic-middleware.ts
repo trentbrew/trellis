@@ -9,8 +9,11 @@
 import type { Atom } from '../store/eav-store.js';
 import type { EAVStore } from '../store/eav-store.js';
 import type { QueryResult } from '../query/engine.js';
-import { evalExpr } from '../computation/expr-evaluator.js';
-import { evaluateRollup, projectRelationFields } from '../computation/rollup.js';
+import {
+  evaluateKernelFormulaTracked,
+  formulaValueToAtom,
+} from '../computation/formula-runtime.js';
+import { evaluateRollupTracked, projectRelationFields } from '../computation/rollup.js';
 import type { KernelMiddleware, MiddlewareContext } from './middleware.js';
 import type { SchemaDefinition } from '../ontology/types.js';
 
@@ -46,9 +49,11 @@ export function createLogicMiddleware(
 
       if (result && Array.isArray(result.bindings)) {
         const store = resolveStore(config, ctx);
+        const deps = new Set(result.deps ?? []);
         for (const binding of result.bindings) {
-          enrichBinding(binding, config, store);
+          for (const dep of enrichBinding(binding, config, store)) deps.add(dep);
         }
+        if (deps.size > 0) result.deps = [...deps];
       }
 
       return result;
@@ -68,13 +73,14 @@ function enrichBinding(
   binding: Record<string, Atom>,
   config: LogicMiddlewareConfig,
   store: EAVStore | undefined,
-): void {
+): string[] {
+  const deps: string[] = [];
   const row = binding as Record<string, unknown>;
   const type = resolveEntityType(binding, config);
-  if (!type) return;
+  if (!type) return deps;
 
   const schema = config.ontologies.get(type);
-  if (!schema) return;
+  if (!schema) return deps;
 
   const entityId = findEntityId(binding);
   if (store && entityId) {
@@ -89,16 +95,22 @@ function enrichBinding(
     if (fieldName in binding) continue;
 
     if (field.formula) {
-      binding[fieldName] = evalExpr(field.formula, row);
+      const tracked = evaluateKernelFormulaTracked(field.formula, row);
+      deps.push(...tracked.deps);
+      binding[fieldName] = formulaValueToAtom(tracked.value);
+      row[fieldName] = binding[fieldName];
     }
 
     if (field.rollup && store && entityId) {
-      binding[fieldName] = evaluateRollup(field.rollup, {
+      const tracked = evaluateRollupTracked(field.rollup, {
         store,
         entityId,
         schema,
         getEntityType: config.getEntityType,
       });
+      deps.push(...tracked.deps);
+      binding[fieldName] = tracked.value;
+      row[fieldName] = binding[fieldName];
     }
 
     if (field.aiGenerated && config.generateAiField) {
@@ -116,6 +128,7 @@ function enrichBinding(
         });
     }
   }
+  return deps;
 }
 
 function resolveEntityType(

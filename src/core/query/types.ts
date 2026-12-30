@@ -9,6 +9,8 @@
  */
 
 import type { Atom } from '../store/eav-store.js';
+import type { DialectTag } from '../../formula/ir.js';
+import type { RollupConfig } from '../ontology/types.js';
 
 // ---------------------------------------------------------------------------
 // Variables & Terms
@@ -98,10 +100,37 @@ export type Pattern = FactPattern | LinkPattern | NotPattern | OrPattern | RuleA
 export type FilterOp = '=' | '!=' | '<' | '<=' | '>' | '>=' | 'contains' | 'startsWith' | 'endsWith' | 'matches';
 
 export interface Filter {
-  kind: 'filter';
-  left: Term;
-  op: FilterOp;
-  right: Term;
+  kind: 'filter' | 'expr';
+  /** Binary filter left term (kind === 'filter'). */
+  left?: Term;
+  /** Comparison operator (kind === 'filter'). */
+  op?: FilterOp;
+  /** Binary filter right term (kind === 'filter'). */
+  right?: Term;
+  /** Formula expression (kind === 'expr'). */
+  formula?: string;
+  /** Formula dialect; detected when omitted. */
+  dialect?: DialectTag;
+}
+
+// ---------------------------------------------------------------------------
+// Computed projections & rollups (plan operators over the formula core)
+// ---------------------------------------------------------------------------
+
+export interface ComputedField {
+  /** Output column / binding variable name. */
+  as: string;
+  /** Formula expression evaluated against the row (`record` = bound vars). */
+  formula: string;
+  dialect?: DialectTag;
+}
+
+export interface RollupProjection {
+  /** Output column / binding variable name. */
+  as: string;
+  /** Binding variable holding the owning entity id (defaults to `e`). */
+  entity?: string;
+  rollup: RollupConfig;
 }
 
 // ---------------------------------------------------------------------------
@@ -116,6 +145,9 @@ export interface Aggregate {
   variable: string;
   /** Output variable name. */
   as: string;
+  /** Optional formula evaluated per row before aggregation. */
+  formula?: string;
+  dialect?: DialectTag;
 }
 
 // ---------------------------------------------------------------------------
@@ -149,6 +181,10 @@ export interface Query {
   limit: number;
   /** Number of results to skip. */
   offset: number;
+  /** Formula computed columns evaluated per row before filters. */
+  computed?: ComputedField[];
+  /** Rollup columns evaluated per row over the store. */
+  rollups?: RollupProjection[];
 }
 
 // ---------------------------------------------------------------------------
@@ -177,6 +213,8 @@ export interface DatalogRule {
   body: Pattern[];
   /** Body filters. */
   filters: Filter[];
+  /** Formula values computed per body row before filters. */
+  computed?: ComputedField[];
 }
 
 // ---------------------------------------------------------------------------

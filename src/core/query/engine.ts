@@ -23,9 +23,30 @@ import type {
   Term,
   Bindings,
   DatalogRule,
+  ComputedField,
+  RollupProjection,
 } from './types.js';
 import { isVariable, isLiteral } from './types.js';
 import { loadStoreRules } from './rules.js';
+import {
+  FormulaCache,
+  evaluate,
+  inspect,
+  isFormulaErr,
+  truthy,
+} from '../../formula/index.js';
+import type {
+  DialectTag,
+  EvalContextV1,
+  ExprNode,
+  LimitsInput,
+  Registry,
+} from '../../formula/index.js';
+import {
+  createKernelRegistry,
+  detectDialect,
+} from '../computation/formula-runtime.js';
+import { evaluateRollupTracked } from '../computation/rollup.js';
 
 // ---------------------------------------------------------------------------
 // Result type
@@ -35,6 +56,20 @@ export interface QueryResult {
   bindings: Record<string, Atom>[];
   executionTime: number;
   count: number;
+  /** Qualified dependency keys read by computed/rollup/filter formulas. */
+  deps?: string[];
+}
+
+export interface QueryContext {
+  request?: Record<string, unknown>;
+  links?: Record<string, unknown>;
+  registry?: Registry;
+  limits?: LimitsInput;
+}
+
+export interface QueryEngineOptions {
+  cache?: FormulaCache;
+  registry?: Registry;
 }
 
 // ---------------------------------------------------------------------------
@@ -55,8 +90,26 @@ export class QueryEngine {
   private deltaSite: { pattern: RuleApplication, delta: Map<string, Atom[]> } | null = null;
   /** Join indexes per relation, by bound-position signature, valid while the size is unchanged. */
   private joinIndexes = new WeakMap<Map<string, Atom[]>, Map<string, { size: number, index: Map<string, Atom[][]> }>>();
+  /** Formula AST + tracked evaluation cache (ADR 0072 slice 6). */
+  readonly cache: FormulaCache;
+  private readonly defaultRegistry: Registry;
+  private activeContext: QueryContext = {};
+  private activeDeps: Set<string> = new Set();
+  private hydrationCache = new Map<string, Record<string, unknown> | null>();
 
-  constructor(private store: EAVStore) {}
+  constructor(private store: EAVStore, options: QueryEngineOptions = {}) {
+    this.cache = options.cache ?? new FormulaCache();
+    this.defaultRegistry = options.registry ?? createKernelRegistry();
+  }
+
+  /** Invalidate cached formula evaluations that read `depKey` (or descendants). */
+  invalidate(depKey: string): number {
+    return this.cache.invalidate(depKey);
+  }
+
+  clearFormulaCache(): void {
+    this.cache.clear();
+  }
 
   /** Register a Datalog rule. Multiple rules with the same name = union. */
   addRule(rule: DatalogRule): void {
@@ -70,52 +123,81 @@ export class QueryEngine {
   }
 
   /** Execute a query against the store. */
-  execute(query: Query): QueryResult {
+  execute(query: Query, ctx: QueryContext = {}): QueryResult {
     const start = performance.now();
-    this.relations = new Map();
-    const stored = loadStoreRules(this.store);
-    this.storeRules = new Map();
-    for (const { rule } of stored.rules) {
-      const list = this.storeRules.get(rule.name) ?? [];
-      list.push(rule);
-      this.storeRules.set(rule.name, list);
+    const prevContext = this.activeContext;
+    const prevDeps = this.activeDeps;
+    const prevHydration = this.hydrationCache;
+    const deps = new Set<string>();
+    this.activeContext = ctx;
+    this.activeDeps = deps;
+    this.hydrationCache = new Map();
+    try {
+      this.relations = new Map();
+      const stored = loadStoreRules(this.store);
+      this.storeRules = new Map();
+      for (const { rule } of stored.rules) {
+        const list = this.storeRules.get(rule.name) ?? [];
+        list.push(rule);
+        this.storeRules.set(rule.name, list);
+      }
+      this.invalidStoreRules = stored.invalid;
+
+      // Evaluate patterns
+      let results = this._evaluatePatterns(query.where, [new Map()]);
+
+      // Rollup operator (before computed so formulas can read rollup aliases)
+      if (query.rollups && query.rollups.length > 0) {
+        results = this._applyRollups(results, query.rollups);
+      }
+
+      // Computed operator
+      if (query.computed && query.computed.length > 0) {
+        results = this._applyComputed(results, query.computed);
+      }
+
+      // Apply filters
+      for (const filter of query.filters) {
+        results = results.filter((b) => this._evalFilter(filter, b));
+      }
+
+      // Apply aggregates
+      if (query.aggregates.length > 0) {
+        results = this._aggregate(results, query.aggregates, query.select);
+      }
+
+      // Apply ordering
+      if (query.orderBy.length > 0) {
+        results = this._order(results, query.orderBy);
+      }
+
+      // Apply offset/limit
+      if (query.offset > 0) results = results.slice(query.offset);
+      if (query.limit > 0) results = results.slice(0, query.limit);
+
+      // Project selected variables (plus aggregate/computed/rollup columns)
+      const extra = [
+        ...query.aggregates.map((a) => a.as),
+        ...(query.computed ?? []).map((c) => c.as),
+        ...(query.rollups ?? []).map((r) => r.as),
+      ];
+      const projectVars =
+        query.select.length > 0
+          ? [...new Set([...query.select, ...extra])]
+          : [];
+      const projected = this._project(results, projectVars);
+
+      return {
+        bindings: projected,
+        executionTime: performance.now() - start,
+        count: projected.length,
+        deps: [...deps],
+      };
+    } finally {
+      this.activeContext = prevContext;
+      this.activeDeps = prevDeps;
+      this.hydrationCache = prevHydration;
     }
-    this.invalidStoreRules = stored.invalid;
-
-    // Evaluate patterns
-    let results = this._evaluatePatterns(query.where, [new Map()]);
-
-    // Apply filters
-    for (const filter of query.filters) {
-      results = results.filter((b) => this._evalFilter(filter, b));
-    }
-
-    // Apply aggregates
-    if (query.aggregates.length > 0) {
-      results = this._aggregate(results, query.aggregates, query.select);
-    }
-
-    // Apply ordering
-    if (query.orderBy.length > 0) {
-      results = this._order(results, query.orderBy);
-    }
-
-    // Apply offset/limit
-    if (query.offset > 0) results = results.slice(query.offset);
-    if (query.limit > 0) results = results.slice(0, query.limit);
-
-    // Project selected variables (plus any aggregate output columns)
-    const projectVars =
-      query.select.length > 0
-        ? [...query.select, ...query.aggregates.map((a) => a.as)]
-        : [];
-    const projected = this._project(results, projectVars);
-
-    return {
-      bindings: projected,
-      executionTime: performance.now() - start,
-      count: projected.length,
-    };
   }
 
   // -------------------------------------------------------------------------
@@ -368,6 +450,9 @@ export class QueryEngine {
     /** Evaluate one body; collect tuples not yet in the rule's relation. */
     const derive = (rule: string, def: DatalogRule, into: Map<string, Map<string, Atom[]>>) => {
       let rows = this._evaluatePatterns(def.body, [new Map()]);
+      if (def.computed && def.computed.length > 0) {
+        for (const rb of rows) this._computeBinding(rb, def.computed);
+      }
       for (const f of def.filters) rows = rows.filter((rb) => this._evalFilter(f, rb));
       for (const rb of rows) {
         const tuple = def.params.map((param) => rb.get(param));
@@ -418,37 +503,198 @@ export class QueryEngine {
   }
 
   // -------------------------------------------------------------------------
+  // Computed & rollup operators (formula core, ADR 0072)
+  // -------------------------------------------------------------------------
+
+  private _registry(): Registry {
+    return this.activeContext.registry ?? this.defaultRegistry;
+  }
+
+  private _bindingRecord(b: Bindings): Record<string, unknown> {
+    const record: Record<string, unknown> = {};
+    for (const [key, value] of b) record[key] = value;
+    return record;
+  }
+
+  private _hydrateEntity(id: string): Record<string, unknown> | null {
+    if (this.hydrationCache.has(id)) return this.hydrationCache.get(id) ?? null;
+    const facts = this.store.getFactsByEntity(id);
+    if (facts.length === 0) {
+      this.hydrationCache.set(id, null);
+      return null;
+    }
+    const obj: Record<string, unknown> = { '@id': id };
+    for (const fact of facts) {
+      if (fact.a in obj) {
+        const prev = obj[fact.a];
+        if (Array.isArray(prev)) prev.push(fact.v);
+        else obj[fact.a] = [prev, fact.v];
+      } else {
+        obj[fact.a] = fact.v;
+      }
+    }
+    this.hydrationCache.set(id, obj);
+    return obj;
+  }
+
+  private _formulaContext(
+    record: Record<string, unknown>,
+    formula: string,
+    dialect: DialectTag,
+    needsGet: boolean,
+  ): EvalContextV1 {
+    const ctx: EvalContextV1 = { record };
+    if (this.activeContext.request !== undefined) {
+      ctx.request = this.activeContext.request;
+    }
+    const provided = this.activeContext.links;
+    if (provided !== undefined || needsGet) {
+      const links: Record<string, unknown> = { ...(provided ?? {}) };
+      if (needsGet) {
+        for (const value of Object.values(record)) {
+          if (typeof value !== 'string' && typeof value !== 'number') continue;
+          const id = String(value);
+          if (Object.prototype.hasOwnProperty.call(links, id)) continue;
+          const hydrated = this._hydrateEntity(id);
+          if (hydrated) links[id] = hydrated;
+        }
+      }
+      if (Object.keys(links).length > 0) ctx.links = links;
+    }
+    return ctx;
+  }
+
+  private _evalFormula(
+    formula: string,
+    dialect: DialectTag | undefined,
+    record: Record<string, unknown>,
+  ): unknown {
+    const resolvedDialect = dialect ?? detectDialect(formula);
+    const ast = this.cache.parse(formula, resolvedDialect, this.activeContext.limits);
+    const needsGet = inspect(ast).calls.includes('$get');
+    const context = this._formulaContext(record, formula, resolvedDialect, needsGet);
+    const tracked = this.cache.evaluateTracked(formula, resolvedDialect, context, {
+      registry: this._registry(),
+      limits: this.activeContext.limits,
+    });
+    for (const dep of tracked.deps.keys()) this.activeDeps.add(dep);
+    return tracked.value;
+  }
+
+  private _computeBinding(b: Bindings, fields: ComputedField[]): void {
+    for (const field of fields) {
+      const record = this._bindingRecord(b);
+      const value = this._evalFormula(field.formula, field.dialect, record);
+      b.set(field.as, (isFormulaErr(value) ? null : value) as Atom);
+    }
+  }
+
+  private _applyComputed(
+    bindings: Bindings[],
+    fields: ComputedField[],
+  ): Bindings[] {
+    for (const b of bindings) this._computeBinding(b, fields);
+    return bindings;
+  }
+
+  private _applyRollups(
+    bindings: Bindings[],
+    rollups: RollupProjection[],
+  ): Bindings[] {
+    for (const b of bindings) {
+      for (const projection of rollups) {
+        let entityId: string | undefined;
+        if (projection.entity) {
+          const v = b.get(projection.entity);
+          if (typeof v === 'string') entityId = v;
+        } else {
+          const e = b.get('e');
+          if (typeof e === 'string') {
+            entityId = e;
+          } else {
+            for (const v of b.values()) {
+              if (typeof v === 'string' && v.includes(':')) {
+                entityId = v;
+                break;
+              }
+            }
+          }
+        }
+        if (!entityId) continue;
+        const tracked = evaluateRollupTracked(projection.rollup, {
+          store: this.store,
+          entityId,
+        });
+        for (const dep of tracked.deps) this.activeDeps.add(dep);
+        b.set(projection.as, tracked.value);
+      }
+    }
+    return bindings;
+  }
+
+  // -------------------------------------------------------------------------
   // Filtering
   // -------------------------------------------------------------------------
 
   private _evalFilter(filter: Filter, b: Bindings): boolean {
+    if (filter.kind === 'expr') {
+      if (!filter.formula) return false;
+      const value = this._evalFormula(
+        filter.formula,
+        filter.dialect,
+        this._bindingRecord(b),
+      );
+      return !isFormulaErr(value) && truthy(value);
+    }
+
+    if (!filter.left || !filter.op || !filter.right) return false;
     const left = this._resolve(filter.left, b);
     const right = this._resolve(filter.right, b);
     if (left === undefined || right === undefined) return false;
 
-    switch (filter.op) {
+    const node = this._filterNode(filter.op, left, right);
+    if (!node) return false;
+    const value = evaluate(node, { record: {}, request: {} }, this._registry());
+    return !isFormulaErr(value) && truthy(value);
+  }
+
+  private _filterNode(op: FilterOp, left: Atom, right: Atom): ExprNode | null {
+    const lit = (value: Atom): ExprNode => {
+      if (typeof value === 'number') return { kind: 'number', value };
+      if (typeof value === 'boolean') return { kind: 'bool', value };
+      if (value === null || value === undefined) return { kind: 'null' };
+      if (value instanceof Date) return { kind: 'number', value: value.getTime() };
+      return { kind: 'string', value: String(value) };
+    };
+    const cmp = (cmpOp: '==' | '!=' | '<' | '<=' | '>' | '>='): ExprNode => ({
+      kind: 'cmp',
+      op: cmpOp,
+      left: lit(left),
+      right: lit(right),
+    });
+    switch (op) {
       case '=':
-        return left === right;
+        return cmp('==');
       case '!=':
-        return left !== right;
+        return cmp('!=');
       case '<':
-        return (left as any) < (right as any);
+        return cmp('<');
       case '<=':
-        return (left as any) <= (right as any);
+        return cmp('<=');
       case '>':
-        return (left as any) > (right as any);
+        return cmp('>');
       case '>=':
-        return (left as any) >= (right as any);
+        return cmp('>=');
       case 'contains':
-        return String(left).includes(String(right));
+        return { kind: 'call', name: '$contains', args: [lit(left), lit(right)] };
       case 'startsWith':
-        return String(left).startsWith(String(right));
+        return { kind: 'call', name: '$startsWith', args: [lit(left), lit(right)] };
       case 'endsWith':
-        return String(left).endsWith(String(right));
+        return { kind: 'call', name: '$endsWith', args: [lit(left), lit(right)] };
       case 'matches':
-        return new RegExp(String(right)).test(String(left));
+        return { kind: 'call', name: '$matches', args: [lit(left), lit(right)] };
       default:
-        return false;
+        return null;
     }
   }
 
@@ -477,10 +723,22 @@ export class QueryEngine {
     for (const [, group] of groups) {
       const nb = new Map(group[0]);
       for (const agg of aggregates) {
-        const vals = group
-          .map((b) => b.get(agg.variable))
-          .filter((v) => v !== undefined);
-        nb.set(agg.as, this._computeAggregate(agg.op, vals as Atom[]));
+        const vals: Atom[] = [];
+        for (const b of group) {
+          let v: unknown;
+          if (agg.formula) {
+            v = this._evalFormula(
+              agg.formula,
+              agg.dialect,
+              this._bindingRecord(b),
+            );
+          } else {
+            v = b.get(agg.variable);
+          }
+          if (v === undefined || v === null || isFormulaErr(v)) continue;
+          vals.push(v as Atom);
+        }
+        nb.set(agg.as, this._computeAggregate(agg.op, vals));
       }
       results.push(nb);
     }
@@ -488,36 +746,22 @@ export class QueryEngine {
   }
 
   private _computeAggregate(op: string, vals: Atom[]): Atom {
-    switch (op) {
-      case 'count':
-        return vals.length;
-      case 'sum':
-        return vals.reduce(
-          (s, v) => (s as number) + (Number(v) || 0),
-          0 as any,
-        ) as number;
-      case 'avg':
-        return vals.length
-          ? (vals.reduce(
-              (s, v) => (s as number) + (Number(v) || 0),
-              0 as any,
-            ) as number) / vals.length
-          : 0;
-      case 'min':
-        return vals.reduce(
-          (m, v) => ((v as any) < (m as any) ? v : m),
-          vals[0],
-        );
-      case 'max':
-        return vals.reduce(
-          (m, v) => ((v as any) > (m as any) ? v : m),
-          vals[0],
-        );
-      case 'collect':
-        return JSON.stringify(vals);
-      default:
-        return vals.length;
+    if (op === 'collect') return JSON.stringify(vals);
+    const builtin = op === 'count' || op === 'sum' || op === 'avg' || op === 'min' || op === 'max'
+      ? `$${op}`
+      : '$count';
+    const ast = this.cache.parse(`${builtin}($values)`, 'kernel-fn');
+    const value = evaluate(
+      ast,
+      { record: { values: vals }, request: {} },
+      this._registry(),
+    );
+    if (isFormulaErr(value)) return (op === 'count' ? vals.length : 0) as Atom;
+    if (op === 'avg' && typeof value === 'number' && Number.isNaN(value)) return 0;
+    if ((op === 'min' || op === 'max') && (value === null || value === undefined)) {
+      return (vals.length > 0 ? vals[0] : 0) as Atom;
     }
+    return value as Atom;
   }
 
   // -------------------------------------------------------------------------

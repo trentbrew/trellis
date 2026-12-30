@@ -25,8 +25,9 @@ import {
 import type { EAVStore } from '../store/eav-store.js';
 import { evaluateRollup } from '../computation/rollup.js';
 import { parse as parseFormula } from '../../formula/parse.js';
-import { isFormulaErr, parseAndEvaluate } from '../../formula/index.js';
+import { isFormulaErr } from '../../formula/index.js';
 import type { ExprNode } from '../../formula/ir.js';
+import { evaluateKernelFormula } from '../computation/formula-runtime.js';
 
 const VERSION = '1.0.0';
 
@@ -973,7 +974,9 @@ export function computeCollectionFieldValues(
   for (const field of collectionFields) {
     if (field.valueType !== 'formula' || !field.formula) continue;
     try {
-      const result = parseAndEvaluate(field.formula, 'kernel-fn', { record: recordForFormulas });
+      const result = evaluateKernelFormula(field.formula, recordForFormulas, {
+        dialect: 'kernel-fn',
+      });
       values[field.key] = isFormulaErr(result) ? null : result;
     } catch {
       values[field.key] = null;

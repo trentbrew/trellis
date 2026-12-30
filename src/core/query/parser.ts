@@ -28,9 +28,12 @@
 import type {
   Query, Pattern, FactPattern, LinkPattern, NotPattern, OrPattern,
   RuleApplication, Filter, FilterOp, Aggregate, AggregateOp, OrderBy,
-  Term, DatalogRule,
+  Term, DatalogRule, ComputedField,
 } from './types.js';
 import { variable, literal } from './types.js';
+import { parseWith } from '../../formula/parse.js';
+import type { DialectTag } from '../../formula/ir.js';
+import { detectDialect } from '../computation/formula-runtime.js';
 
 // ---------------------------------------------------------------------------
 // Tokenizer
@@ -132,12 +135,19 @@ function tokenize(input: string): Token[] {
 // Parser
 // ---------------------------------------------------------------------------
 
+const CLAUSE_KEYWORDS = new Set([
+  'SELECT', 'WHERE', 'FILTER', 'AGGREGATE', 'ORDER', 'LIMIT', 'OFFSET',
+  'COMPUTED', 'COMPUTE', 'ROLLUP',
+]);
+
 class Parser {
   private tokens: Token[];
   private pos = 0;
+  private source: string;
 
-  constructor(tokens: Token[]) {
+  constructor(tokens: Token[], source = '') {
     this.tokens = tokens;
+    this.source = source;
   }
 
   private peek(): Token { return this.tokens[this.pos]; }
@@ -264,14 +274,116 @@ class Parser {
   }
 
   // -----------------------------------------------------------------------
-  // Filter
+  // Filter / formula clauses
   // -----------------------------------------------------------------------
+
+  private isClauseBoundary(index: number): boolean {
+    const t = this.tokens[index];
+    if (!t || t.kind !== 'word') return false;
+    if (!CLAUSE_KEYWORDS.has(t.value.toUpperCase())) return false;
+    const prev = t.pos > 0 ? this.source[t.pos - 1] : '';
+    if (prev === '@' || prev === '$' || prev === '.') return false;
+    const next = this.tokens[index + 1];
+    if (next?.kind === 'symbol' && next.value === '(') return false;
+    return true;
+  }
+
+  /**
+   * Read the raw source of an expression clause from the current token until
+   * the next top-level clause keyword (and optionally a top-level comma).
+   */
+  private readRawExpression(stopAtComma: boolean): string {
+    const prev = this.tokens[this.pos - 1];
+    const start = prev ? prev.pos + prev.value.length : 0;
+    let depth = 0;
+    let idx = this.pos;
+    while (idx < this.tokens.length) {
+      const t = this.tokens[idx]!;
+      if (t.kind === 'eof') break;
+      if (t.kind === 'symbol') {
+        if (t.value === '(' || t.value === '[' || t.value === '{') depth++;
+        else if (t.value === ')' || t.value === ']' || t.value === '}') {
+          if (depth > 0) depth--;
+        } else if (stopAtComma && t.value === ',' && depth === 0) {
+          break;
+        }
+      }
+      if (depth === 0 && this.isClauseBoundary(idx)) break;
+      idx++;
+    }
+    const end = idx < this.tokens.length ? this.tokens[idx]!.pos : this.source.length;
+    this.pos = idx;
+    return this.source.slice(start, end).trim().replace(/[\s,]+$/, '');
+  }
+
+  private parseFilterRaw(raw: string): Filter {
+    if (!raw) throw new Error('Expected FILTER expression');
+    const legacy = this.parseLegacyFilter(raw);
+    if (legacy) return legacy;
+    const dialect: DialectTag = detectDialect(raw);
+    try {
+      parseWith(raw, dialect);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      throw new Error(`Invalid FILTER expression "${raw}": ${message}`);
+    }
+    return { kind: 'expr', formula: raw, dialect };
+  }
+
+  private parseLegacyFilter(raw: string): Filter | null {
+    const ops: FilterOp[] = [
+      '=', '!=', '<', '<=', '>', '>=',
+      'contains', 'startsWith', 'endsWith', 'matches',
+    ];
+    try {
+      const p = new Parser(tokenize(raw), raw);
+      const left = p.parseTerm();
+      const opToken = p.peek();
+      if (opToken.kind !== 'symbol' && opToken.kind !== 'word') return null;
+      if (!ops.includes(opToken.value as FilterOp)) return null;
+      p.advance();
+      const right = p.parseTerm();
+      if (!p.isAt('eof', undefined)) return null;
+      return {
+        kind: 'filter',
+        left,
+        op: opToken.value as FilterOp,
+        right,
+      };
+    } catch {
+      return null;
+    }
+  }
 
   parseFilter(): Filter {
     const left = this.parseTerm();
-    const op = this.advance().value as FilterOp;
+    const opToken = this.advance();
     const right = this.parseTerm();
-    return { kind: 'filter', left, op, right };
+    return { kind: 'filter', left, op: opToken.value as FilterOp, right };
+  }
+
+  private parseComputedClause(): ComputedField {
+    const aliasToken = this.expect('word');
+    const alias = aliasToken.value.startsWith('?')
+      ? aliasToken.value.slice(1)
+      : aliasToken.value;
+    if (this.isAt('word', 'AS') || this.isAt('word', 'as')) {
+      this.advance();
+    } else if (this.isAt('symbol', '=')) {
+      this.advance();
+    } else {
+      throw new Error(`Expected AS or = after COMPUTED ?${alias} at pos ${this.peek().pos}`);
+    }
+    const raw = this.readRawExpression(false);
+    if (!raw) throw new Error(`Expected formula for COMPUTED ?${alias}`);
+    const dialect: DialectTag = detectDialect(raw);
+    try {
+      parseWith(raw, dialect);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      throw new Error(`Invalid COMPUTED formula for ?${alias}: ${message}`);
+    }
+    return { as: alias, formula: raw, dialect };
   }
 
   // -----------------------------------------------------------------------
@@ -317,7 +429,16 @@ class Parser {
 
         case 'FILTER': {
           this.advance();
-          query.filters.push(this.parseFilter());
+          const raw = this.readRawExpression(false);
+          query.filters.push(this.parseFilterRaw(raw));
+          break;
+        }
+
+        case 'COMPUTED':
+        case 'COMPUTE': {
+          this.advance();
+          const field = this.parseComputedClause();
+          (query.computed ??= []).push(field);
           break;
         }
 
@@ -398,18 +519,28 @@ class Parser {
 
     const body: Pattern[] = [];
     const filters: Filter[] = [];
+    const computed: ComputedField[] = [];
 
     while (!this.isAt('eof', undefined)) {
-      if (this.peek().kind === 'word' && this.peek().value.toUpperCase() === 'FILTER') {
+      const kw = this.peek();
+      if (kw.kind === 'word' && kw.value.toUpperCase() === 'FILTER') {
         this.advance();
-        filters.push(this.parseFilter());
+        filters.push(this.parseFilterRaw(this.readRawExpression(true)));
+      } else if (
+        kw.kind === 'word' &&
+        (kw.value.toUpperCase() === 'COMPUTED' || kw.value.toUpperCase() === 'COMPUTE')
+      ) {
+        this.advance();
+        computed.push(this.parseComputedClause());
       } else {
         body.push(this.parsePattern());
       }
       this.match('symbol', ',');
     }
 
-    return { name, params, body, filters };
+    const rule: DatalogRule = { name, params, body, filters };
+    if (computed.length > 0) rule.computed = computed;
+    return rule;
   }
 }
 
@@ -419,12 +550,12 @@ class Parser {
 
 export function parseQuery(input: string): Query {
   const tokens = tokenize(input);
-  return new Parser(tokens).parseQuery();
+  return new Parser(tokens, input).parseQuery();
 }
 
 export function parseRule(input: string): DatalogRule {
   const tokens = tokenize(input);
-  return new Parser(tokens).parseRule();
+  return new Parser(tokens, input).parseRule();
 }
 
 /**
